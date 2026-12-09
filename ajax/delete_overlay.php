@@ -23,10 +23,11 @@
  */
 
 require_once(__DIR__.'/../../../config.php');
+require_once(__DIR__ . '/../lib.php');
 require_login();
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:deletesections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:deletesections', 'local/railvieweradmin:editoverlays'], $context);
 require_sesskey();
 
 $id = required_param('id', PARAM_INT);
@@ -46,7 +47,13 @@ try {
         exit;
     }
 
+    // Zugehörigen Stopp (Video anhalten) mit entfernen.
+    if (!empty($overlay->stopid) && $DB->record_exists('railviewer_stops', ['id' => $overlay->stopid])) {
+        \local_railvieweradmin\audit::log_delete('railviewer_stops', (int) $overlay->stopid, 'stop');
+        $DB->delete_records('railviewer_stops', ['id' => $overlay->stopid]);
+    }
     // Overlay löschen
+    \local_railvieweradmin\audit::log_delete('railviewer_overlays', (int) $id, 'overlay');
     $success = $DB->delete_records('railviewer_overlays', ['id' => $id]);
 
     if ($success) {

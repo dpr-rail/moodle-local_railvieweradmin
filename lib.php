@@ -57,7 +57,8 @@ function local_railvieweradmin_asset_url($relpath) {
 function local_railvieweradmin_user_can_access_section($sectionid, $userid) {
     global $DB;
 
-    if (has_capability('local/railvieweradmin:editsections', context_system::instance())) {
+    if (has_any_capability(['local/railvieweradmin:editsections', 'local/railvieweradmin:editoverlays',
+            'local/railvieweradmin:editebula'], context_system::instance())) {
         return true;
     }
 
@@ -406,9 +407,15 @@ function local_railvieweradmin_update_route_pairing($routeid, $newpartnerid, $di
         $DB->set_field('railviewer_routes', 'direction', null, ['id' => $route->pairedrouteid]);
     }
 
+    $oldpartnerid = (int) ($route->pairedrouteid ?? 0);
+
     if (empty($newpartnerid)) {
         $DB->set_field('railviewer_routes', 'pairedrouteid', null, ['id' => $routeid]);
         $DB->set_field('railviewer_routes', 'direction', null, ['id' => $routeid]);
+        if ($oldpartnerid) {
+            \local_railvieweradmin\audit::log('update', 'route', (int) $routeid, (string) $route->name,
+                ['pairedrouteid' => [(string) $oldpartnerid, null]]);
+        }
         $transaction->allow_commit();
         return;
     }
@@ -428,6 +435,11 @@ function local_railvieweradmin_update_route_pairing($routeid, $newpartnerid, $di
     $DB->set_field('railviewer_routes', 'direction', $direction, ['id' => $routeid]);
     $DB->set_field('railviewer_routes', 'pairedrouteid', $routeid, ['id' => $newpartnerid]);
     $DB->set_field('railviewer_routes', 'direction', $opposite, ['id' => $newpartnerid]);
+
+    if ($oldpartnerid !== (int) $newpartnerid || (string) ($route->direction ?? '') !== (string) $direction) {
+        \local_railvieweradmin\audit::log('update', 'route', (int) $routeid, (string) $route->name,
+            ['pairedrouteid' => [$oldpartnerid ?: null, (string) $newpartnerid], 'direction' => [$route->direction ?? null, $direction]]);
+    }
 
     $transaction->allow_commit();
 }
@@ -617,4 +629,299 @@ function local_railvieweradmin_extend_navigation(global_navigation $navigation) 
     $title = get_string('my_rides', 'local_railvieweradmin') . ($pending ? ' (' . $pending . ')' : '');
     $navigation->add($title, new moodle_url('/mod/railviewer/rides.php'), navigation_node::TYPE_CUSTOM, null,
         'railviewer_rides', new pix_icon('i/checkpermissions', ''));
+}
+
+
+/**
+ * Kategorien von EBuLa-Einträgen, die in den Plugin-Einstellungen ein-/ausgeblendet werden können
+ * (Schlüssel => Anzeigename). Basis sind die tatsächlich vorkommenden typeEntry-Werte der
+ * EBuLa-XML; Fahrwegpunkte werden nach ihrer "art" in Signale, Weichen und sonstige Punkte
+ * aufgeteilt. "other" fängt unbekannte Typen ab.
+ *
+ * @return string[]
+ */
+function local_railvieweradmin_ebula_entry_categories(): array {
+    $keys = ['Geschwindigkeit', 'Streckengeschwindigkeit', 'Betriebsstelle', 'Betriebsstellennotiz',
+        'signal', 'switch', 'Fahrwegpunkt', 'gradient', 'radius', 'Saegelinie', 'Bahnhofsgrenze', 'Fahrtzeit',
+        'KmSprung', 'Oberstrom', 'Streckenfunk', 'Tunnel', 'StreckenBetriebsnamen', 'FPLEK', 'Heizverbot', 'other'];
+    $out = [];
+    foreach ($keys as $key) {
+        $out[$key] = get_string('ebula_cat_' . $key, 'local_railvieweradmin');
+    }
+    return $out;
+}
+
+/**
+ * Ordnet einen EBuLa-Eintrag seiner Einstell-Kategorie zu (siehe
+ * local_railvieweradmin_ebula_entry_categories()), oder null für Einträge, die immer
+ * erhalten bleiben (Abzweigung/Fortsetzung - andere Zeilen verlinken darauf).
+ */
+function local_railvieweradmin_ebula_entry_category(array $eintrag): ?string {
+    $type = (string) ($eintrag['typeEntry'] ?? '');
+    if (in_array($type, ['Abzweigung', 'Fortsetzung'], true)) {
+        return null;
+    }
+    if ($type === 'Neigung' || $type === get_string('gradient', 'local_railvieweradmin')) {
+        return 'gradient';
+    }
+    if ($type === 'Radius' || $type === get_string('radius', 'local_railvieweradmin')) {
+        return 'radius';
+    }
+    if ($type === 'Fahrwegpunkt') {
+        // artfwgpunkt = "art" plus ggf. angehängte Mutterbahnhöfe; die Art ist das erste Wort.
+        $art = strtoupper(strtok(trim((string) ($eintrag['artfwgpunkt'] ?? '')), ' ') ?: '');
+        if ($art === 'WE') {
+            return 'switch';
+        }
+        if (substr($art, -3) === 'SIG' || strpos($art, 'LZB') === 0) {
+            return 'signal';
+        }
+        return 'Fahrwegpunkt';
+    }
+    $known = array_diff(array_keys(local_railvieweradmin_ebula_entry_categories()),
+        ['signal', 'switch', 'gradient', 'radius', 'Fahrwegpunkt', 'other']);
+    return in_array($type, $known, true) ? $type : 'other';
+}
+
+/**
+ * Soll dieser EBuLa-Eintrag (Zeile der Detailtabelle) angezeigt/übernommen werden?
+ * Ist die Einstellung nie gespeichert worden, sind alle Kategorien aktiv.
+ *
+ * @param array $eintrag Eintrag mit Schlüsseln 'typeEntry' (und 'artfwgpunkt')
+ */
+function local_railvieweradmin_ebula_category_enabled(string $category): bool {
+    $raw = get_config('local_railvieweradmin', 'ebula_entry_types');
+    if ($raw === false || $raw === null) {
+        return true;
+    }
+    return in_array($category, array_filter(explode(',', (string) $raw)), true);
+}
+
+/**
+ * Wendet die EBuLa-Einstellung auf die gruppierten Einträge ($gruppen['links'|'rechts']) an:
+ * entfernt ausgeblendete Zeilen und leert die Spalten Neigung/Radius, wenn diese Kategorien
+ * ausgeblendet sind (die Werte stammen sonst aus der Kilometergruppe und stünden in jeder Zeile).
+ */
+function local_railvieweradmin_ebula_filter_groups(array $gruppen): array {
+    $showgradient = local_railvieweradmin_ebula_category_enabled('gradient');
+    $showradius = local_railvieweradmin_ebula_category_enabled('radius');
+    foreach ($gruppen as $seite => $eintraege) {
+        $kept = [];
+        foreach ($eintraege as $eintrag) {
+            if (!local_railvieweradmin_ebula_entry_enabled($eintrag)) {
+                continue;
+            }
+            if (!$showgradient) {
+                $eintrag['neigung'] = '';
+            }
+            if (!$showradius) {
+                $eintrag['radius'] = '';
+            }
+            $kept[] = $eintrag;
+        }
+        $gruppen[$seite] = $kept;
+    }
+    return $gruppen;
+}
+
+function local_railvieweradmin_ebula_entry_enabled(array $eintrag): bool {
+    static $enabled = null;
+    if ($enabled === null) {
+        $raw = get_config('local_railvieweradmin', 'ebula_entry_types');
+        $enabled = ($raw === false || $raw === null) ? false : array_filter(explode(',', (string) $raw));
+    }
+    if ($enabled === false) {
+        return true;
+    }
+    $category = local_railvieweradmin_ebula_entry_category($eintrag);
+    return $category === null || in_array($category, $enabled, true);
+}
+
+/**
+ * Bereinigt ein HTML-Fragment aus Tabellenzeilen (<tr>…</tr>), wie es der EBuLa-Ausschnitt
+ * speichert. HTMLPurifier entfernt <tr>/<td> ohne umgebende Tabelle (übrig bleibt nur der
+ * Text, die Tabelle wirkt leer) - deshalb wird das Fragment vor der Bereinigung in eine
+ * Tabelle gehüllt und danach wieder ausgepackt.
+ *
+ * @param string $html Tabellenzeilen
+ * @return string bereinigte Tabellenzeilen
+ */
+function local_railvieweradmin_clean_table_rows(string $html): string {
+    $cleaned = clean_text('<table><tbody>' . $html . '</tbody></table>', FORMAT_HTML);
+    if (preg_match('~<tbody[^>]*>(.*)</tbody>~s', $cleaned, $m)) {
+        return $m[1];
+    }
+    return preg_replace('~</?(table|tbody|thead)[^>]*>~i', '', $cleaned);
+}
+
+
+/**
+ * Verlangt mindestens eines der angegebenen Rechte (ODER-Verknüpfung). Wird für Seiten genutzt,
+ * die sowohl das breite Recht editsections als auch ein engeres Spezialrecht (editoverlays,
+ * editebula) zulassen.
+ *
+ * @param string[] $capabilities Rechte, jeweils mit Präfix "local/railvieweradmin:"
+ * @param context $context
+ */
+function local_railvieweradmin_require_any(array $capabilities, context $context): void {
+    if (!has_any_capability($capabilities, $context)) {
+        throw new required_capability_exception($context, reset($capabilities), 'nopermissions', '');
+    }
+}
+
+/**
+ * Lesbare Bezeichnung eines gespeicherten EBuLa-Fahrplans für das Audit-Log
+ * ("Zug 26802: Hamm (Westf) Pbf - Aachen Hbf"). Liest nur den XML-Kopf.
+ */
+function local_railvieweradmin_ebula_label(int $ebulaid): string {
+    global $DB;
+    try {
+        $head = $DB->get_field_sql("SELECT " . $DB->sql_substr('xml', 1, 4000) . " FROM {railviewer_ebulas} WHERE id = ?", [$ebulaid]);
+        $attr = function(string $name) use ($head): string {
+            return ($head && preg_match('/<(?:[A-Za-z0-9_]+:)?Buchfahrplan\s[^>]*?\b' . preg_quote($name, '/') . '="([^"]*)"/u', $head, $m))
+                ? html_entity_decode($m[1], ENT_QUOTES | ENT_XML1, 'UTF-8') : '';
+        };
+        $zug = $attr('zugNr');
+        if ($zug === '') {
+            return 'Fahrplan #' . $ebulaid;
+        }
+        $von = $attr('AnfangBetriebsstelle');
+        $nach = $attr('EndeBetriebsstelle');
+        return 'Zug ' . $zug . ($von !== '' || $nach !== '' ? ': ' . $von . ' - ' . $nach : '');
+    } catch (\Throwable $e) {
+        return 'Fahrplan #' . $ebulaid;
+    }
+}
+
+
+/**
+ * Hält den zu einem Overlay gehörenden Stopp (Video pausiert am Startzeitpunkt) synchron.
+ * Aktiviert: legt den Stopp an bzw. aktualisiert Name, Zeit und Abschnitt; deaktiviert: entfernt ihn.
+ *
+ * @param int $overlayid
+ * @param bool $pause Soll das Video am Startzeitpunkt des Overlays anhalten?
+ * @param string $stopname Bezeichnung des Stopps; leer = Text des Overlays
+ */
+function local_railvieweradmin_sync_overlay_stop(int $overlayid, bool $pause, string $stopname = ''): void {
+    global $DB;
+    $overlay = $DB->get_record('railviewer_overlays', ['id' => $overlayid]);
+    if (!$overlay) {
+        return;
+    }
+    $stop = !empty($overlay->stopid) ? $DB->get_record('railviewer_stops', ['id' => $overlay->stopid]) : false;
+
+    if ($pause) {
+        $name = trim($stopname);
+        if ($name === '') {
+            $name = trim(preg_replace('/\s+/', ' ', strip_tags((string) $overlay->name)));
+            $name = core_text::substr($name, 0, 100);
+        }
+        if ($name === '') {
+            $name = get_string('stop_reached_default_name', 'local_railvieweradmin');
+        }
+        if ($stop) {
+            $stop->name = $name;
+            $stop->stoptime = (int) $overlay->starttime;
+            $stop->sectionid = (int) $overlay->sectionid;
+            $DB->update_record('railviewer_stops', $stop);
+        } else {
+            $stopid = $DB->insert_record('railviewer_stops', (object) [
+                'sectionid' => (int) $overlay->sectionid, 'name' => $name, 'stoptime' => (int) $overlay->starttime]);
+            \local_railvieweradmin\audit::log('create', 'stop', (int) $stopid, $name,
+                ['sectionid' => (int) $overlay->sectionid, 'overlayid' => $overlayid]);
+            $DB->set_field('railviewer_overlays', 'stopid', $stopid, ['id' => $overlayid]);
+        }
+    } else if (!empty($overlay->stopid)) {
+        if ($stop) {
+            \local_railvieweradmin\audit::log_delete('railviewer_stops', (int) $stop->id, 'stop');
+            $DB->delete_records('railviewer_stops', ['id' => $stop->id]);
+        }
+        $DB->set_field('railviewer_overlays', 'stopid', null, ['id' => $overlayid]);
+    }
+}
+
+
+/** Standard-Symbolliste für Overlays (Zeile: schluessel|Bezeichnung|Symbol). */
+function local_railvieweradmin_default_overlay_icons(): string {
+    return implode("\n", [
+        'warning|Gefahr / Achtung|⚠️',
+        'stop|Halt / Verbot|⛔',
+        'signal|Signal|🚦',
+        'crossing|Bahnübergang / Baustelle|🚧',
+        'station|Bahnhof / Haltepunkt|🚉',
+        'platform|Bahnsteig|🛤️',
+        'switch|Weiche / Gleiswechsel|🔀',
+        'speed|Geschwindigkeit / Langsamfahrstelle|⏱️',
+        'info|Hinweis|ℹ️',
+        'radio|Funk / Meldung|📻',
+        'electric|Oberleitung / Strom|⚡',
+        'tunnel|Tunnel|🚇',
+        'bridge|Brücke|🌉',
+        'slope|Gefälle / Steigung|⛰️',
+        'night|Dunkelheit / Sicht|🌙',
+        'bell|Läutetafel / Pfeifen|🔔',
+    ]);
+}
+
+/**
+ * Symbolliste für Overlays aus den Plugin-Einstellungen.
+ *
+ * @return array[] schluessel => ['key', 'label', 'symbol']
+ */
+function local_railvieweradmin_overlay_icons(): array {
+    $raw = get_config('local_railvieweradmin', 'overlay_icons');
+    if ($raw === false) {
+        $raw = local_railvieweradmin_default_overlay_icons();
+    }
+    // In der Datenbank liegen Emojis als &#x...; (utf8 mit 3 Byte), siehe admin_setting_icons.
+    $raw = \local_railvieweradmin\admin_setting_icons::decode((string) $raw);
+    $icons = [];
+    foreach (preg_split('/\R/u', (string) $raw, -1, PREG_SPLIT_NO_EMPTY) as $line) {
+        $parts = array_map('trim', explode('|', $line));
+        if (count($parts) < 3 || !preg_match('/^[a-z0-9_]{1,50}$/', $parts[0]) || $parts[2] === '') {
+            continue;
+        }
+        $icons[$parts[0]] = ['key' => $parts[0], 'label' => $parts[1] !== '' ? $parts[1] : $parts[0], 'symbol' => $parts[2]];
+    }
+    return $icons;
+}
+
+
+/**
+ * Schützt einen Wert für CSV-Exporte vor Formel-Einschleusung in Tabellenkalkulationen: beginnt er mit
+ * = + - @ oder einem Steuerzeichen, wird ein Apostroph vorangestellt (OWASP "CSV Injection").
+ *
+ * @param mixed $value
+ * @return mixed
+ */
+function local_railvieweradmin_csv_safe($value) {
+    if (is_string($value) && $value !== '' && strpos("=+-@\t\r", $value[0]) !== false) {
+        return "'" . $value;
+    }
+    return $value;
+}
+
+
+/**
+ * Wandelt eine Dauerangabe in Sekunden: "754", "12:34" (Minuten:Sekunden) oder "1:02:03" (Stunden:Minuten:Sekunden).
+ *
+ * @return int|null Sekunden, null bei ungültiger Eingabe
+ */
+function local_railvieweradmin_parse_duration(string $raw): ?int {
+    $raw = trim($raw);
+    if (preg_match('/^\d+$/', $raw)) {
+        return (int) $raw;
+    }
+    if (preg_match('/^(?:(\d+):)?(\d{1,3}):([0-5]\d)$/', $raw, $m)) {
+        return ((int) $m[1]) * 3600 + ((int) $m[2]) * 60 + (int) $m[3];
+    }
+    return null;
+}
+
+/** Sekunden als "m:ss" bzw. "h:mm:ss". */
+function local_railvieweradmin_format_duration(int $seconds): string {
+    $h = intdiv($seconds, 3600);
+    $m = intdiv($seconds % 3600, 60);
+    $s = $seconds % 60;
+    return $h > 0 ? sprintf('%d:%02d:%02d', $h, $m, $s) : sprintf('%d:%02d', $m, $s);
 }

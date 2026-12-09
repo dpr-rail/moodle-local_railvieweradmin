@@ -439,5 +439,180 @@ function xmldb_local_railvieweradmin_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 202610110013, 'local', 'railvieweradmin');
     }
 
+    if ($oldversion < 202612090014) {
+        // Ein früher als Standard mitgelieferter, kundenspezifischer ignite.video-Player-Host
+        // gehört nicht in eine allgemeine Installation: gespeicherten Wert entfernen, damit der
+        // neutrale Standard greift.
+        $template = (string) get_config('local_railvieweradmin', 'ignite_embed_url_template');
+        if (stripos($template, 'railsky') !== false) {
+            unset_config('ignite_embed_url_template', 'local_railvieweradmin');
+        }
+        upgrade_plugin_savepoint(true, 202612090014, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090015) {
+        // Neues Recht local/railvieweradmin:bulkdelete (Mehrfachlöschen) - wird über db/access.php
+        // beim Upgrade registriert, hier nur der Savepoint.
+        upgrade_plugin_savepoint(true, 202612090015, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090016) {
+        // Vordefinierte Rollen "Railviewer-Administrator" und "Railviewer-Bearbeiter".
+        \local_railvieweradmin\roles::ensure();
+        upgrade_plugin_savepoint(true, 202612090016, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090017) {
+        // Zwei weitere vordefinierte Rollen: "Railviewer-Zuweiser" und "Railviewer-Auswerter".
+        \local_railvieweradmin\roles::ensure();
+        upgrade_plugin_savepoint(true, 202612090017, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090018) {
+        // Neue Spezialrechte editoverlays/editebula und die Rolle "Overlay-/Fahrplanpfleger";
+        // vorhandene vordefinierte Rollen erhalten die neuen Rechte ergänzt.
+        \local_railvieweradmin\roles::ensure();
+        upgrade_plugin_savepoint(true, 202612090018, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090019) {
+        // Neues Recht viewaudit (Audit-Log) - geht nur an die Rolle "Railviewer-Administrator".
+        \local_railvieweradmin\roles::ensure();
+        upgrade_plugin_savepoint(true, 202612090019, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090020) {
+        // Neues Recht assignroles (Rollenzuordnung) - geht nur an die Rolle "Railviewer-Administrator".
+        \local_railvieweradmin\roles::ensure();
+        upgrade_plugin_savepoint(true, 202612090020, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090021) {
+        // Audit-Log-Tabelle.
+        $table = new xmldb_table('railviewer_audit');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('ip', XMLDB_TYPE_CHAR, '45', null, null, null, null);
+        $table->add_field('action', XMLDB_TYPE_CHAR, '30', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('objecttype', XMLDB_TYPE_CHAR, '40', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('objectid', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        $table->add_field('objectname', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('details', XMLDB_TYPE_TEXT, null, null, null, null, null);
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_index('time_idx', XMLDB_INDEX_NOTUNIQUE, ['timecreated']);
+        $table->add_index('user_idx', XMLDB_INDEX_NOTUNIQUE, ['userid', 'timecreated']);
+        $table->add_index('object_idx', XMLDB_INDEX_NOTUNIQUE, ['objecttype', 'objectid']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+        upgrade_plugin_savepoint(true, 202612090021, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090022) {
+        // Geplanter Task für die Änderungsbenachrichtigung (db/tasks.php wird beim Upgrade registriert).
+        upgrade_plugin_savepoint(true, 202612090022, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090023) {
+        // Gültigkeit der Streckenkenntnis + per Schnittstelle gemeldete Befahrungen.
+        $table = new xmldb_table('railviewer_routes');
+        foreach (['valid_initial_months', 'valid_renewal_months'] as $name) {
+            $field = new xmldb_field($name, XMLDB_TYPE_INTEGER, '5', null, null, null, null);
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+        $table = new xmldb_table('railviewer_rides');
+        $field = new xmldb_field('source', XMLDB_TYPE_CHAR, '10', null, XMLDB_NOTNULL, null, 'app');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        $field = new xmldb_field('externalref', XMLDB_TYPE_CHAR, '100', null, null, null, null);
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        $index = new xmldb_index('externalref_idx', XMLDB_INDEX_NOTUNIQUE, ['externalref']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+        \local_railvieweradmin\roles::ensure(); // neue Rolle railviewer_api, neues Recht reportrides
+        upgrade_plugin_savepoint(true, 202612090023, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090024) {
+        // Wiederholung der Schritte aus ...23 (idempotent): ein Lauf hatte die Version zwar im Hash, aber
+        // nicht in der Datenbank vermerkt.
+        $table = new xmldb_table('railviewer_routes');
+        foreach (['valid_initial_months', 'valid_renewal_months'] as $name) {
+            $field = new xmldb_field($name, XMLDB_TYPE_INTEGER, '5', null, null, null, null);
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+        $table = new xmldb_table('railviewer_rides');
+        $field = new xmldb_field('source', XMLDB_TYPE_CHAR, '10', null, XMLDB_NOTNULL, null, 'app');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        $field = new xmldb_field('externalref', XMLDB_TYPE_CHAR, '100', null, null, null, null);
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        $index = new xmldb_index('externalref_idx', XMLDB_INDEX_NOTUNIQUE, ['externalref']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+        \local_railvieweradmin\roles::ensure();
+        upgrade_plugin_savepoint(true, 202612090024, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090025) {
+        // Overlay kann einen Stopp (Video anhalten) mitbringen: Verweis auf railviewer_stops.
+        $table = new xmldb_table('railviewer_overlays');
+        $field = new xmldb_field('stopid', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        // Bestehende Stopps werden zu Overlays ohne Text mit Verweis auf den Stopp, damit sie künftig im
+        // Overlay-Formular gepflegt werden (die eigene Stopp-Verwaltung entfällt). Idempotent.
+        $linked = $DB->get_fieldset_select('railviewer_overlays', 'stopid', 'stopid IS NOT NULL');
+        $defaults = [
+            'fontsize' => get_config('local_railvieweradmin', 'overlay_default_fontsize'),
+            'fontcolor' => get_config('local_railvieweradmin', 'overlay_default_fontcolor'),
+            'backgroundcolor' => get_config('local_railvieweradmin', 'overlay_default_backgroundcolor'),
+            'bordercolor' => get_config('local_railvieweradmin', 'overlay_default_bordercolor'),
+            'markerposition' => get_config('local_railvieweradmin', 'overlay_default_markerposition'),
+        ];
+        foreach ($DB->get_records('railviewer_stops') as $stop) {
+            if (in_array($stop->id, $linked)) {
+                continue;
+            }
+            $DB->insert_record('railviewer_overlays', (object) [
+                'sectionid' => $stop->sectionid, 'starttime' => $stop->stoptime, 'endtime' => $stop->stoptime + 1,
+                'posx' => 0, 'posy' => 0, 'name' => '',
+                'fontsize' => $defaults['fontsize'] ?: '', 'fontcolor' => $defaults['fontcolor'] ?: '',
+                'backgroundcolor' => $defaults['backgroundcolor'] ?: '', 'bordercolor' => $defaults['bordercolor'] ?: '',
+                'markerposition' => $defaults['markerposition'] ?: '', 'fixedboxwidth' => 0, 'stopid' => $stop->id,
+            ]);
+        }
+        upgrade_plugin_savepoint(true, 202612090025, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090026) {
+        // Overlay-Symbol (Auswahl aus der Symbolliste in den Einstellungen).
+        $table = new xmldb_table('railviewer_overlays');
+        $field = new xmldb_field('icon', XMLDB_TYPE_CHAR, '50', null, null, null, null);
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        upgrade_plugin_savepoint(true, 202612090026, 'local', 'railvieweradmin');
+    }
+
+    if ($oldversion < 202612090027) {
+        // Geplanter Task zur Bereinigung des Audit-Logs (db/tasks.php wird beim Upgrade registriert).
+        upgrade_plugin_savepoint(true, 202612090027, 'local', 'railvieweradmin');
+    }
+
     return true;
 }

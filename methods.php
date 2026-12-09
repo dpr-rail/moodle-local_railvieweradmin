@@ -63,11 +63,13 @@ if ($action = optional_param('action', '', PARAM_ALPHA)) {
         }
         if ($id) {
             $record->id = $id;
+            \local_railvieweradmin\audit::log_update('railviewer_methods', $record, 'method');
             $DB->update_record('railviewer_methods', $record);
         } else {
             $base = preg_replace('/[^a-z0-9_]+/', '_', core_text::strtolower($record->name));
             $record->shortname = substr($base, 0, 40) . '_' . substr(md5(uniqid('', true)), 0, 6);
-            $DB->insert_record('railviewer_methods', $record);
+            $newmethodid = $DB->insert_record('railviewer_methods', $record);
+            \local_railvieweradmin\audit::log('create', 'method', (int) $newmethodid, (string) $record->name);
         }
         redirect($self, get_string('record_saved', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);
     } else if ($action === 'delete' && $id) {
@@ -79,6 +81,7 @@ if ($action = optional_param('action', '', PARAM_ALPHA)) {
         if ($used) {
             redirect($self, get_string('method_in_use', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_WARNING);
         }
+        \local_railvieweradmin\audit::log_delete('railviewer_methods', (int) $id, 'method');
         $DB->delete_records('railviewer_route_substs', ['methodid' => $id]);
         $DB->delete_records('railviewer_route_substs', ['bymethodid' => $id]);
         $DB->delete_records('railviewer_section_durations', ['methodid' => $id]);

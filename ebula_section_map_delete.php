@@ -23,9 +23,10 @@
  */
 
 require_once(__DIR__.'/../../config.php');
+require_once(__DIR__ . '/lib.php');
 require_login();
 $context = context_system::instance();
-require_capability('local/railvieweradmin:deletesections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:deletesections', 'local/railvieweradmin:editebula'], $context);
 
 header('Content-Type: application/json');
 
@@ -56,6 +57,10 @@ if (!$id) {
 }
 
 try {
+    $maprow = $DB->get_record('railviewer_ebula_section_map', ['id' => $id]);
+    \local_railvieweradmin\audit::log('delete', 'ebula_map', (int) $id,
+        $maprow ? (string) $DB->get_field('railviewer_sections', 'name', ['id' => $maprow->sectionid]) : '',
+        $maprow ? ['videotime' => (string) $maprow->videotime, 'line_top' => (string) $maprow->line_top] : null);
     $deleted = $DB->delete_records('railviewer_ebula_section_map', ['id' => $id]);
     if ($deleted) {
         echo json_encode(['success' => true, 'message' => get_string('record_deleted', 'local_railvieweradmin')]);

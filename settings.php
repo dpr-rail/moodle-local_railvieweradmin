@@ -42,6 +42,7 @@ if ($hassiteconfig || has_capability('local/railvieweradmin:managesettings', con
     $settings = new admin_settingpage($section, get_string('pluginname', 'local_railvieweradmin'), 'local/railvieweradmin:managesettings', !$enabled);
 
     if ($ADMIN->fulltree) {
+        require_once(__DIR__ . '/lib.php');
 
         // Test-Button direkt am Ende des jeweiligen Abschnitts (EBULA, Vimeo, ignite.video,
         // SharePoint, S3). Inline-Styles statt einer eigenen CSS-Klasse: styles.css wird auf der
@@ -132,6 +133,16 @@ if ($hassiteconfig || has_capability('local/railvieweradmin:managesettings', con
             get_string('overlay_default_markerposition_desc', 'local_railvieweradmin'),
             'none',
             $markerpositions
+        ));
+
+        // Symbole, die bei Overlays zusätzlich zur Textbox angezeigt werden können.
+        $settings->add(new \local_railvieweradmin\admin_setting_icons(
+            'local_railvieweradmin/overlay_icons',
+            get_string('overlay_icons', 'local_railvieweradmin'),
+            get_string('overlay_icons_desc', 'local_railvieweradmin'),
+            local_railvieweradmin_default_overlay_icons(),
+            PARAM_RAW,
+            80, 12
         ));
 
         // Streckenkarte (Leaflet-Kartenansicht) Einstellungen
@@ -373,7 +384,7 @@ if ($hassiteconfig || has_capability('local/railvieweradmin:managesettings', con
             // URL-Muster (nicht nur die Domain) ist konfigurierbar, damit sich z.B. Pfad oder
             // Player-Parameter (controls, autoplay, ...) künftig ohne Code-Änderung anpassen
             // lassen.
-            'https://railsky.euvideocdn.com/player/index.html?id={id}&controls=false',
+            'https://play.ignite.video/player/index.html?id={id}&controls=false',
             // Kein PARAM_URL: {id} ist ein Platzhalter mit geschweiften Klammern, die laut
             // RFC 3986 in einer URL nicht erlaubt sind - PARAM_URL würde den Wert verwerfen
             // (siehe derselbe Fix schon bei map_tile_url weiter oben).
@@ -494,6 +505,112 @@ if ($hassiteconfig || has_capability('local/railvieweradmin:managesettings', con
             '12', PARAM_INT));
         $addtestbutton('s3');
 
+        // EBuLa: welche Eintragstypen in den Detailtabellen erscheinen sollen.
+        $settings->add(new admin_setting_heading(
+            'local_railvieweradmin/ebula_heading',
+            get_string('ebula_settings', 'local_railvieweradmin'),
+            get_string('ebula_settings_desc', 'local_railvieweradmin')
+        ));
+        $ebulacategories = local_railvieweradmin_ebula_entry_categories();
+        $settings->add(new admin_setting_configmulticheckbox(
+            'local_railvieweradmin/ebula_entry_types',
+            get_string('ebula_entry_types', 'local_railvieweradmin'),
+            get_string('ebula_entry_types_desc', 'local_railvieweradmin'),
+            array_fill_keys(array_keys($ebulacategories), 1),
+            $ebulacategories
+        ));
+
+        // Audit-Log: ob und was protokolliert wird (Anzeige: Dashboard-Kachel "Audit-Log").
+        $settings->add(new admin_setting_heading(
+            'local_railvieweradmin/audit_heading',
+            get_string('audit_settings', 'local_railvieweradmin'),
+            get_string('audit_settings_desc', 'local_railvieweradmin')
+        ));
+        $settings->add(new admin_setting_configcheckbox(
+            'local_railvieweradmin/audit_enabled',
+            get_string('audit_enabled', 'local_railvieweradmin'),
+            get_string('audit_enabled_desc', 'local_railvieweradmin'),
+            1
+        ));
+        $auditlabels = \local_railvieweradmin\audit::category_labels();
+        $settings->add(new admin_setting_configmulticheckbox(
+            'local_railvieweradmin/audit_categories',
+            get_string('audit_categories', 'local_railvieweradmin'),
+            get_string('audit_categories_desc', 'local_railvieweradmin'),
+            array_fill_keys(array_keys($auditlabels), 1),
+            $auditlabels
+        ));
+
+        // Gültigkeit der Streckenkenntnis.
+        $settings->add(new admin_setting_heading('local_railvieweradmin/validity_heading',
+            get_string('validity_settings', 'local_railvieweradmin'), get_string('validity_settings_desc', 'local_railvieweradmin')));
+        $settings->add(new admin_setting_configcheckbox('local_railvieweradmin/validity_enabled',
+            get_string('validity_enabled', 'local_railvieweradmin'), get_string('validity_enabled_desc', 'local_railvieweradmin'), 0));
+        $settings->add(new admin_setting_configtext('local_railvieweradmin/validity_initial_months',
+            get_string('validity_initial_months', 'local_railvieweradmin'), get_string('validity_initial_months_desc', 'local_railvieweradmin'), 6, PARAM_INT, 4));
+        $settings->add(new admin_setting_configtext('local_railvieweradmin/validity_renewal_months',
+            get_string('validity_renewal_months', 'local_railvieweradmin'), get_string('validity_renewal_months_desc', 'local_railvieweradmin'), 12, PARAM_INT, 4));
+        $settings->add(new admin_setting_configcheckbox('local_railvieweradmin/validity_reactivation',
+            get_string('validity_reactivation', 'local_railvieweradmin'), get_string('validity_reactivation_desc', 'local_railvieweradmin'), 1));
+        $settings->add(new admin_setting_configtext('local_railvieweradmin/validity_reactivation_months',
+            get_string('validity_reactivation_months', 'local_railvieweradmin'), get_string('validity_reactivation_months_desc', 'local_railvieweradmin'), 36, PARAM_INT, 4));
+        $settings->add(new admin_setting_configtext('local_railvieweradmin/validity_warn_days',
+            get_string('validity_warn_days', 'local_railvieweradmin'), get_string('validity_warn_days_desc', 'local_railvieweradmin'), 60, PARAM_INT, 4));
+
+        $settings->add(new admin_setting_configtext(
+            'local_railvieweradmin/audit_retention_months',
+            get_string('audit_retention_months', 'local_railvieweradmin'),
+            get_string('audit_retention_months_desc', 'local_railvieweradmin'),
+            0,
+            PARAM_INT,
+            4
+        ));
+
+        // Änderungsbenachrichtigung: Sammelmail über neue Audit-Log-Einträge.
+        $settings->add(new admin_setting_heading(
+            'local_railvieweradmin/notify_heading',
+            get_string('notify_settings', 'local_railvieweradmin'),
+            get_string('notify_settings_desc', 'local_railvieweradmin')
+        ));
+        $settings->add(new admin_setting_configcheckbox(
+            'local_railvieweradmin/notify_enabled',
+            get_string('notify_enabled', 'local_railvieweradmin'),
+            get_string('notify_enabled_desc', 'local_railvieweradmin'),
+            0
+        ));
+        $settings->add(new admin_setting_configtextarea(
+            'local_railvieweradmin/notify_recipients',
+            get_string('notify_recipients', 'local_railvieweradmin'),
+            get_string('notify_recipients_desc', 'local_railvieweradmin'),
+            '',
+            PARAM_RAW_TRIMMED,
+            60, 3
+        ));
+        $settings->add(new admin_setting_configmulticheckbox(
+            'local_railvieweradmin/notify_categories',
+            get_string('notify_categories', 'local_railvieweradmin'),
+            get_string('notify_categories_desc', 'local_railvieweradmin'),
+            ['sections' => 1, 'routes' => 1, 'overlays' => 1, 'masterdata' => 1],
+            $auditlabels
+        ));
+        $settings->add(new admin_setting_configmulticheckbox(
+            'local_railvieweradmin/notify_actions',
+            get_string('notify_actions', 'local_railvieweradmin'),
+            get_string('notify_actions_desc', 'local_railvieweradmin'),
+            ['create' => 1, 'update' => 1, 'delete' => 1],
+            [
+                'create' => get_string('audit_action_create', 'local_railvieweradmin'),
+                'update' => get_string('audit_action_update', 'local_railvieweradmin'),
+                'delete' => get_string('audit_action_delete', 'local_railvieweradmin'),
+                'assign' => get_string('audit_action_assign', 'local_railvieweradmin'),
+                'unassign' => get_string('audit_action_unassign', 'local_railvieweradmin'),
+                'import' => get_string('audit_action_import', 'local_railvieweradmin'),
+                'send' => get_string('audit_action_send', 'local_railvieweradmin'),
+                'revoke' => get_string('audit_action_revoke', 'local_railvieweradmin'),
+                'fetch' => get_string('audit_action_fetch', 'local_railvieweradmin'),
+            ]
+        ));
+
         // Webhook: meldet route_completed / all_routes_completed per HTTP POST an ein Drittsystem.
         $settings->add(new admin_setting_heading(
             'local_railvieweradmin/webhook_heading',
@@ -515,47 +632,45 @@ if ($hassiteconfig || has_capability('local/railvieweradmin:managesettings', con
         ));
         $addtestbutton('webhook');
 
-        // JavaScript für die Test-Buttons nur auf der eigenen Einstellungsseite einbetten.
+        // JavaScript für die Test-Buttons (Vanilla-JS, Event-Delegation: unabhängig von jQuery/AMD
+        // und ohne eval, damit es auch unter strikter CSP läuft).
         global $PAGE;
-        if (optional_param('section', '', PARAM_TEXT) === $section) {
-            $js = "
-            require(['jquery'], function($) {
-                $(document).ready(function() {
-                    $('.railviewer-api-test-button').on('click', function() {
-                        var wrapper = $(this).closest('.railviewer-api-test');
-                        var service = wrapper.data('service');
-                        var resultDiv = wrapper.find('.railviewer-api-test-result');
-                        var button = $(this);
-
-                        button.prop('disabled', true);
-                        resultDiv.html('" . get_string('test_connection', 'local_railvieweradmin') . " …');
-
-                        $.ajax({
-                            url: M.cfg.wwwroot + '/local/railvieweradmin/test_api.php',
-                            type: 'GET',
-                            data: {service: service},
-                            dataType: 'json',
-                            success: function(data) {
-                                if (data.success) {
-                                    resultDiv.html('<div class=\"alert alert-success\">' + data.message + '</div>');
-                                } else {
-                                    resultDiv.html('<div class=\"alert alert-danger\">' + data.message + '</div>');
-                                }
-                            },
-                            error: function(xhr, status, error) {
-                                resultDiv.html('<div class=\"alert alert-danger\">' + error + '</div>');
-                            },
-                            complete: function() {
-                                button.prop('disabled', false);
-                            }
-                        });
-                    });
-                });
+        $testlabel = json_encode(get_string('test_connection', 'local_railvieweradmin'));
+        $testurl = json_encode((new moodle_url('/local/railvieweradmin/test_api.php', ['sesskey' => sesskey()]))->out(false));
+        $js = "
+        (function() {
+            if (window.railviewerApiTestInit) { return; }
+            window.railviewerApiTestInit = true;
+            var label = {$testlabel};
+            var url = {$testurl};
+            function show(el, ok, text) {
+                var box = document.createElement('div');
+                box.className = 'alert alert-' + (ok ? 'success' : 'danger');
+                box.textContent = String(text);
+                el.textContent = '';
+                el.appendChild(box);
+            }
+            document.addEventListener('click', function(e) {
+                var button = e.target.closest ? e.target.closest('.railviewer-api-test-button') : null;
+                if (!button) { return; }
+                e.preventDefault();
+                var wrapper = button.closest('.railviewer-api-test');
+                var resultDiv = wrapper.querySelector('.railviewer-api-test-result');
+                button.disabled = true;
+                resultDiv.textContent = label + ' …';
+                fetch(url + (url.indexOf('?') === -1 ? '?' : '&') + 'service=' + encodeURIComponent(wrapper.getAttribute('data-service')), {credentials: 'same-origin'})
+                    .then(function(r) { return r.json(); })
+                    .then(function(data) {
+                        show(resultDiv, !!data.success, data.message);
+                    })
+                    .catch(function(err) {
+                        show(resultDiv, false, err);
+                    })
+                    .then(function() { button.disabled = false; });
             });
-            ";
-
-            $PAGE->requires->js_init_code($js);
-        }
+        })();
+        ";
+        $PAGE->requires->js_init_code($js);
     }
 
     $ADMIN->add('localplugins', $settings);

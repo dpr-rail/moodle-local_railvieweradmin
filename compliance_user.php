@@ -65,7 +65,8 @@ if ($userid && ($action = optional_param('action', '', PARAM_ALPHA))) {
     } else if ($action === 'sendmail') {
         require_capability('local/railvieweradmin:assignroutes', $context);
         $ok = \local_railvieweradmin\compliance_report::send_user_report($userid);
-        redirect($self, get_string($ok ? 'compliance_mail_sent_msg' : 'compliance_mail_test_failed', 'local_railvieweradmin'), null,
+        $failkey = !empty($CFG->noemailever) ? 'compliance_mail_noemailever' : 'compliance_mail_test_failed';
+        redirect($self, get_string($ok ? 'compliance_mail_sent_msg' : $failkey, 'local_railvieweradmin'), null,
             $ok ? \core\output\notification::NOTIFY_SUCCESS : \core\output\notification::NOTIFY_ERROR);
     }
 }
@@ -113,6 +114,11 @@ if (has_capability('local/railvieweradmin:assignroutes', $context)) {
 }
 
 echo html_writer::div(\local_railvieweradmin\compliance_report::user_html($userid, false), 'mt-3');
+
+if (\local_railvieweradmin\knowledge::enabled()) {
+    echo html_writer::tag('h3', get_string('knowledge_title', 'local_railvieweradmin'), ['class' => 'h5 mt-4']);
+    echo \local_railvieweradmin\knowledge::render_table(\local_railvieweradmin\knowledge::for_user($userid));
+}
 
 // Fahrten widerrufen (nur mit assignroutes).
 if (has_capability('local/railvieweradmin:assignroutes', $context)) {

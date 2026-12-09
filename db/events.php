@@ -36,6 +36,19 @@ $observers = [
         'eventname' => '\local_railvieweradmin\event\all_routes_completed',
         'callback' => '\local_railvieweradmin\observer::progress_event',
     ],
+    // Audit-Log: Änderungen an den Railviewer-Rollen (Zuordnung und Rechte), egal wo sie erfolgen.
+    [
+        'eventname' => '\core\event\role_assigned',
+        'callback' => '\local_railvieweradmin\observer::role_assigned',
+    ],
+    [
+        'eventname' => '\core\event\role_unassigned',
+        'callback' => '\local_railvieweradmin\observer::role_unassigned',
+    ],
+    [
+        'eventname' => '\core\event\role_capabilities_updated',
+        'callback' => '\local_railvieweradmin\observer::role_capabilities_updated',
+    ],
     [
         'eventname' => '\core\event\user_deleted',
         'callback' => '\local_railvieweradmin\observer::user_deleted',

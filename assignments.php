@@ -48,6 +48,11 @@ $action = optional_param('action', '', PARAM_ALPHA);
 // Löschen
 if ($action === 'delete' && $id) {
     require_sesskey();
+    if ($todelete = $DB->get_record('railviewer_assignments', ['id' => $id], 'id, userid, routeid, required_views, completed_views')) {
+        \local_railvieweradmin\audit::log('delete', 'assignment', (int) $id,
+            \local_railvieweradmin\audit::assignment_label((int) $todelete->userid, (int) $todelete->routeid),
+            ['required_views' => (int) $todelete->required_views, 'completed_views' => (int) $todelete->completed_views]);
+    }
     $DB->delete_records('railviewer_assignments', ['id' => $id]);
     redirect(new moodle_url('/local/railvieweradmin/assignments.php'), get_string('record_deleted', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);
 }
@@ -72,13 +77,13 @@ $assignments = $DB->get_records_sql($sql);
 // BETRACHTETEN Nutzers lädt, unabhängig davon, über welche Aktivität man dorthin kam.
 global $USER;
 $mapcmid = null;
+$hasroutefield = $DB->get_manager()->field_exists('railviewer', new xmldb_field('routeid'));
 $genericcms = $DB->get_records_sql("
     SELECT cm.id AS cmid, cm.course AS courseid
       FROM {railviewer} r
       JOIN {course_modules} cm ON cm.instance = r.id
       JOIN {modules} m ON m.id = cm.module AND m.name = 'railviewer'
-     WHERE (r.routeid IS NULL OR r.routeid = 0)
-");
+     WHERE " . ($hasroutefield ? "(r.routeid IS NULL OR r.routeid = 0)" : "1 = 1"));
 foreach ($genericcms as $candidate) {
     $course = get_course($candidate->courseid);
     if (!can_access_course($course, $USER)) {

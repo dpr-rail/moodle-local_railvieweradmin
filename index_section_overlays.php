@@ -27,7 +27,7 @@ require_once(__DIR__ . '/lib.php');
 require_login();
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editoverlays'], $context);
 
 $sectionid = required_param('sectionid', PARAM_INT);
 $deleteid = optional_param('delete', 0, PARAM_INT);
@@ -35,13 +35,15 @@ $deleteid = optional_param('delete', 0, PARAM_INT);
 // Löschen
 if ($deleteid) {
     require_sesskey();
-    require_capability('local/railvieweradmin:deletesections', $context);
+    local_railvieweradmin_require_any(['local/railvieweradmin:deletesections', 'local/railvieweradmin:editoverlays'], $context);
+    \local_railvieweradmin\audit::log_delete('railviewer_overlays', (int) $deleteid, 'overlay');
     $DB->delete_records('railviewer_overlays', ['id' => $deleteid]);
     redirect(new moodle_url('/local/railvieweradmin/index_section_overlays.php', ['sectionid' => $sectionid]),
         get_string('record_deleted', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);
 }
 
 global $DB;
+$PAGE->set_context($context);
 
 // Abschnitt laden
 $section = $DB->get_record('railviewer_sections', ['id' => $sectionid], '*', MUST_EXIST);
@@ -89,7 +91,8 @@ if ($overlays) {
                    ]);
 
         $table->data[] = [
-            format_string($overlay->name),
+            (!empty($overlay->stopid) ? '⏸ ' : '') . s(local_railvieweradmin_overlay_icons()[$overlay->icon ?? '']['symbol'] ?? '') . ' ' . (trim(strip_tags((string) $overlay->name)) !== ''
+                ? format_string($overlay->name) : get_string('overlay_only_pause', 'local_railvieweradmin')),
             format_float($overlay->starttime),
             format_float($overlay->endtime),
             format_float($overlay->posx),

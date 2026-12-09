@@ -114,7 +114,11 @@ class local_railvieweradmin_external extends external_api {
                     ['userid' => $a['userid'], 'routeid' => $a['routeid']])) {
                 // Bereits zugewiesen: nur die geforderte Anzahl aktualisieren.
                 $id = (int) $existing->id;
+                $oldrequired = (int) $existing->required_views;
                 if ((int) $existing->required_views !== $a['requiredviews']) {
+                    \local_railvieweradmin\audit::log('update', 'assignment', (int) $id,
+                        \local_railvieweradmin\audit::assignment_label((int) $a['userid'], (int) $a['routeid']),
+                        ['required_views' => [(string) $oldrequired, (string) $a['requiredviews']], 'via' => 'API']);
                     $existing->required_views = $a['requiredviews'];
                     $DB->update_record('railviewer_assignments', $existing);
                     $status = 'updated';
@@ -128,6 +132,9 @@ class local_railvieweradmin_external extends external_api {
                     'required_views' => $a['requiredviews'],
                     'completed_views' => 0,
                 ]);
+                \local_railvieweradmin\audit::log('create', 'assignment', (int) $id,
+                    \local_railvieweradmin\audit::assignment_label((int) $a['userid'], (int) $a['routeid']),
+                    ['required_views' => (int) $a['requiredviews'], 'via' => 'API']);
             }
             $results[] = [
                 'userid' => $a['userid'],
@@ -303,6 +310,93 @@ class local_railvieweradmin_external extends external_api {
         return new external_multiple_structure(new external_single_structure([
             'id' => new external_value(PARAM_INT, 'Experience type id'),
             'name' => new external_value(PARAM_TEXT, 'Experience type name'),
+        ]));
+    }
+
+    // ---- report_rides -----------------------------------------------------------------------
+
+    public static function report_rides_parameters() {
+        return new external_function_parameters([
+            'rides' => new external_multiple_structure(new external_single_structure([
+                'userid' => new external_value(PARAM_INT, 'Moodle user id of the driver'),
+                'routeid' => new external_value(PARAM_INT, 'Route id (the user must have this route assigned)'),
+                'methodid' => new external_value(PARAM_INT, 'Learning method id (see get_methods)'),
+                'ridedate' => new external_value(PARAM_INT, 'Unix timestamp of the ride'),
+                'trainnumber' => new external_value(PARAM_TEXT, 'Train number'),
+                'externalref' => new external_value(PARAM_RAW_TRIMMED, 'Unique id of the ride in the reporting system (makes the call idempotent)'),
+                'reporter' => new external_value(PARAM_TEXT, 'Name of the reporting system or person', VALUE_DEFAULT, ''),
+                'fromsectionid' => new external_value(PARAM_INT, 'First section driven (default: start of route)', VALUE_DEFAULT, 0),
+                'tosectionid' => new external_value(PARAM_INT, 'Last section driven (default: end of route)', VALUE_DEFAULT, 0),
+            ]), 'Rides to report (max. 200 per call)'),
+        ]);
+    }
+
+    public static function report_rides($rides) {
+        $params = self::validate_parameters(self::report_rides_parameters(), ['rides' => $rides]);
+        $context = context_system::instance();
+        self::validate_context($context);
+        require_capability('local/railvieweradmin:reportrides', $context);
+        if (count($params['rides']) > 200) {
+            throw new invalid_parameter_exception('At most 200 rides per call.');
+        }
+        $results = [];
+        foreach ($params['rides'] as $ride) {
+            try {
+                [$id, $created] = \local_railvieweradmin\rides::report($ride);
+                $results[] = ['externalref' => $ride['externalref'], 'status' => $created ? 'created' : 'duplicate', 'rideid' => $id, 'message' => ''];
+            } catch (\moodle_exception $e) {
+                $results[] = ['externalref' => $ride['externalref'], 'status' => 'error', 'rideid' => 0, 'message' => $e->getMessage()];
+            }
+        }
+        return $results;
+    }
+
+    public static function report_rides_returns() {
+        return new external_multiple_structure(new external_single_structure([
+            'externalref' => new external_value(PARAM_RAW, 'The reference sent in'),
+            'status' => new external_value(PARAM_ALPHA, 'created | duplicate (already known, nothing changed) | error'),
+            'rideid' => new external_value(PARAM_INT, 'Ride id, 0 on error'),
+            'message' => new external_value(PARAM_RAW, 'Error message, empty otherwise'),
+        ]));
+    }
+
+    // ---- get_user_knowledge -----------------------------------------------------------------
+
+    public static function get_user_knowledge_parameters() {
+        return new external_function_parameters([
+            'userid' => new external_value(PARAM_INT, 'Moodle user id'),
+        ]);
+    }
+
+    public static function get_user_knowledge($userid) {
+        $params = self::validate_parameters(self::get_user_knowledge_parameters(), ['userid' => $userid]);
+        $context = context_system::instance();
+        self::validate_context($context);
+        require_capability('local/railvieweradmin:viewprogress', $context);
+        $result = [];
+        foreach (\local_railvieweradmin\knowledge::for_user((int) $params['userid']) as $r) {
+            $result[] = [
+                'routeid' => $r['routeid'],
+                'routename' => format_string($r['routename']),
+                'status' => $r['status'],
+                'acquired' => (int) $r['acquired'],
+                'lastevent' => (int) $r['lastevent'],
+                'expires' => (int) $r['expires'],
+                'daysleft' => (int) $r['daysleft'],
+            ];
+        }
+        return $result;
+    }
+
+    public static function get_user_knowledge_returns() {
+        return new external_multiple_structure(new external_single_structure([
+            'routeid' => new external_value(PARAM_INT, 'Route id'),
+            'routename' => new external_value(PARAM_TEXT, 'Route name'),
+            'status' => new external_value(PARAM_ALPHA, 'notacquired | valid | expiring | expired | noexpiry'),
+            'acquired' => new external_value(PARAM_INT, 'Unix time the route was fully learned, 0 if not yet'),
+            'lastevent' => new external_value(PARAM_INT, 'Unix time of the last ride/learning, 0 if none'),
+            'expires' => new external_value(PARAM_INT, 'Unix time the knowledge expires, 0 if none'),
+            'daysleft' => new external_value(PARAM_INT, 'Days until expiry (negative = expired)'),
         ]));
     }
 }

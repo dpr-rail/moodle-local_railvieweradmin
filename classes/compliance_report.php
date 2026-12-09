@@ -50,6 +50,11 @@ class compliance_report {
      * @param string[] $to
      */
     public static function send_mail(array $to, string $subject, string $body, ?string $pdfdata = null, string $pdfname = 'report.pdf'): bool {
+        global $CFG;
+        if (!empty($CFG->noemailever)) {
+            // Moodle meldet in diesem Fall trotzdem "Erfolg" - hier ehrlich als Fehlschlag behandeln.
+            return false;
+        }
         $from = \core_user::get_noreply_user();
         $attachment = '';
         $tmp = null;
@@ -95,6 +100,9 @@ class compliance_report {
         $ok = self::send_mail($to, get_string('compliance_mail_subject', 'local_railvieweradmin', $a),
             get_string('compliance_mail_body', 'local_railvieweradmin', $a), self::render_user_pdf($userid),
             'compliance_' . $userid . '_' . date('Ymd') . '.pdf');
+        if ($ok) {
+            \local_railvieweradmin\audit::log('send', 'compliance', (int) $userid, fullname($user), ['empfaenger' => implode(', ', $to)]);
+        }
         if ($ok && !$DB->record_exists('railviewer_compliance_mail', ['userid' => $userid])) {
             $DB->insert_record('railviewer_compliance_mail', (object) ['userid' => $userid, 'timesent' => time()]);
         } else if ($ok) {

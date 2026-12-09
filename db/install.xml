@@ -55,6 +55,8 @@
         <FIELD NAME="pairedrouteid" TYPE="int" LENGTH="10" NOTNULL="false" COMMENT="Verknuepfte Gegenrichtung (Hinfahrt/Rueckfahrt derselben physischen Strecke), NULL = unverknuepft"/>
         <FIELD NAME="direction" TYPE="char" LENGTH="10" NOTNULL="false" COMMENT="hin/rueck, nur relevant wenn pairedrouteid gesetzt ist"/>
         <FIELD NAME="importkey" TYPE="char" LENGTH="100" NOTNULL="false" COMMENT="Optionaler Schluessel aus dem CSV-Import (stabile Referenz statt Name)"/>
+        <FIELD NAME="valid_initial_months" TYPE="int" LENGTH="5" NOTNULL="false" COMMENT="Gueltigkeit nach Ersterwerb in Monaten (NULL = Standard, 0 = unbegrenzt)"/>
+        <FIELD NAME="valid_renewal_months" TYPE="int" LENGTH="5" NOTNULL="false" COMMENT="Verlaengerung je Befahren/Lernen in Monaten (NULL = Standard, 0 = keine)"/>
       </FIELDS>
       <KEYS>
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
@@ -91,6 +93,8 @@
         <FIELD NAME="bordercolor" TYPE="text" NOTNULL="false"/>
         <FIELD NAME="markerposition" TYPE="text" NOTNULL="false"/>
         <FIELD NAME="fixedboxwidth" TYPE="int" LENGTH="10" NOTNULL="false"/>
+        <FIELD NAME="icon" TYPE="char" LENGTH="50" NOTNULL="false" COMMENT="Schluessel eines Symbols aus der Symbolliste der Plugin-Einstellungen"/>
+        <FIELD NAME="stopid" TYPE="int" LENGTH="10" NOTNULL="false" COMMENT="Zum Overlay gehoerender Stopp (Video haelt am Startzeitpunkt an), NULL = kein Stopp"/>
       </FIELDS>
       <KEYS>
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
@@ -319,11 +323,14 @@
         <FIELD NAME="rejectreason" TYPE="text" NOTNULL="false"/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0"/>
         <FIELD NAME="timeresponded" TYPE="int" LENGTH="10" NOTNULL="false"/>
+        <FIELD NAME="source" TYPE="char" LENGTH="10" NOTNULL="true" DEFAULT="app" COMMENT="app = in Moodle erfasst, api = per Schnittstelle gemeldet"/>
+        <FIELD NAME="externalref" TYPE="char" LENGTH="100" NOTNULL="false" COMMENT="Eindeutige Referenz des meldenden Systems (Idempotenz)"/>
       </FIELDS>
       <KEYS>
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
       </KEYS>
       <INDEXES>
+        <INDEX NAME="externalref_idx" UNIQUE="false" FIELDS="externalref"/>
         <INDEX NAME="assignment_idx" UNIQUE="false" FIELDS="assignmentid"/>
         <INDEX NAME="trainer_status_idx" UNIQUE="false" FIELDS="trainerid, status"/>
         <INDEX NAME="user_idx" UNIQUE="false" FIELDS="userid"/>
@@ -439,6 +446,28 @@
       </KEYS>
       <INDEXES>
         <INDEX NAME="userid_idx" UNIQUE="false" FIELDS="userid, timecreated"/>
+      </INDEXES>
+    </TABLE>
+
+    <TABLE NAME="railviewer_audit" COMMENT="Audit-Log: wer hat wann welche Stammdaten, Zuweisungen, Rollen etc. geaendert">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" COMMENT="Ausfuehrender Nutzer, 0 bei CLI/Cron"/>
+        <FIELD NAME="ip" TYPE="char" LENGTH="45" NOTNULL="false"/>
+        <FIELD NAME="action" TYPE="char" LENGTH="30" NOTNULL="true" COMMENT="create, update, delete, assign, unassign, import, send, revoke, fetch ..."/>
+        <FIELD NAME="objecttype" TYPE="char" LENGTH="40" NOTNULL="true" COMMENT="section, route, overlay, assignment, ebula, role ..."/>
+        <FIELD NAME="objectid" TYPE="int" LENGTH="10" NOTNULL="false"/>
+        <FIELD NAME="objectname" TYPE="char" LENGTH="255" NOTNULL="false"/>
+        <FIELD NAME="details" TYPE="text" NOTNULL="false" COMMENT="JSON der geaenderten Felder bzw. Freitext"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="time_idx" UNIQUE="false" FIELDS="timecreated"/>
+        <INDEX NAME="user_idx" UNIQUE="false" FIELDS="userid, timecreated"/>
+        <INDEX NAME="object_idx" UNIQUE="false" FIELDS="objecttype, objectid"/>
       </INDEXES>
     </TABLE>
 

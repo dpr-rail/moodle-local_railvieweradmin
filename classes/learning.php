@@ -129,9 +129,6 @@ class learning {
         if ($minutes === false || (int) $minutes <= 0) {
             $seconds = $section ? (int) $section->duration : (int) $DB->get_field('railviewer_sections', 'duration', ['id' => $sectionid]);
             $minutes = $seconds > 0 ? (int) ceil($seconds / 60) : 0;
-            if ($methodid !== self::VIDEO && $minutes === 0) {
-                $minutes = 0;
-            }
         }
         return $cache[$key] = (int) $minutes;
     }
@@ -188,7 +185,7 @@ class learning {
             "SELECT rs.id AS rsid, rs.sectionid, r.id AS rideid, r.methodid, r.status
                FROM {railviewer_rides} r
                JOIN {railviewer_ride_sections} rs ON rs.rideid = r.id
-              WHERE r.assignmentid = :aid AND r.status IN ('confirmed', 'pending')
+              WHERE r.assignmentid = :aid AND r.status IN ('confirmed', 'pending') AND r.source <> 'api'
            ORDER BY r.ridedate, r.id", ['aid' => $assignment->id]);
         foreach ($rows as $row) {
             if ($row->status === 'confirmed') {
@@ -377,6 +374,8 @@ class learning {
                     ]);
                 }
             }
+            \local_railvieweradmin\audit::log('create', 'assignment', (int) $id, audit::assignment_label($userid, $routeid),
+                ['userid' => $userid, 'routeid' => $routeid, 'required_views' => $video, 'waived' => $waived ? 1 : 0]);
             return ['status' => 'created', 'assignmentid' => (int) $id];
         }
 
@@ -410,6 +409,10 @@ class learning {
                     ['assignmentid' => $existing->id, 'methodid' => $methodid]);
                 $changed = true;
             }
+        }
+        if ($changed) {
+            \local_railvieweradmin\audit::log('update', 'assignment', (int) $existing->id, audit::assignment_label($userid, $routeid),
+                'Zuweisung mit bestehender zusammengeführt (Maximalwerte)');
         }
         return ['status' => $changed ? 'merged' : 'exists', 'assignmentid' => (int) $existing->id];
     }

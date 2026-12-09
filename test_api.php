@@ -26,6 +26,7 @@ require_once(__DIR__.'/../../config.php');
 require_login();
 $context = context_system::instance();
 require_capability('local/railvieweradmin:managesettings', $context);
+require_sesskey(); // löst Anfragen mit den gespeicherten Zugangsdaten aus: nicht per fremder Seite aufrufbar
 
 header('Content-Type: application/json');
 

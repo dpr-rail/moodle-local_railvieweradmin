@@ -23,10 +23,11 @@
  */
 
 require_once(__DIR__.'/../../config.php');
+require_once(__DIR__ . '/lib.php');
 require_login();
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:deletesections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:deletesections', 'local/railvieweradmin:editebula'], $context);
 require_sesskey();
 
 $id = required_param('id', PARAM_INT);
@@ -36,6 +37,8 @@ global $DB;
 // prüfen ob Eintrag existiert
 if ($DB->record_exists('railviewer_ebula_section', ['id' => $id])) {
     $sectionid = $DB->get_record('railviewer_ebula_section', ['id' => $id])->sectionid;
+    \local_railvieweradmin\audit::log('delete', 'ebula_section', (int) $sectionid,
+        (string) $DB->get_field('railviewer_sections', 'name', ['id' => $sectionid]), 'Zugeordneten Fahrplan-Ausschnitt entfernt');
     $DB->delete_records('railviewer_ebula_section', ['id' => $id]);
     redirect(new moodle_url('/local/railvieweradmin/index_ebulas.php', ['id' => $sectionid]),
         get_string('record_deleted', 'local_railvieweradmin'), 2, \core\output\notification::NOTIFY_SUCCESS);

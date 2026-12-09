@@ -31,11 +31,15 @@ $context = context_system::instance();
 // Kacheln er sieht, richtet sich unten nach seinen Einzelrechten.
 if (!has_any_capability([
     'local/railvieweradmin:editsections',
+    'local/railvieweradmin:editoverlays',
+    'local/railvieweradmin:editebula',
     'local/railvieweradmin:deletesections',
     'local/railvieweradmin:manageeinsatzstellen',
     'local/railvieweradmin:assignroutes',
     'local/railvieweradmin:viewprogress',
     'local/railvieweradmin:managesettings',
+    'local/railvieweradmin:viewaudit',
+    'local/railvieweradmin:assignroles',
 ], $context)) {
     throw new required_capability_exception($context, 'local/railvieweradmin:editsections', 'nopermissions', '');
 }
@@ -60,7 +64,7 @@ $tiles = [
         'title' => get_string('manage_sections', 'local_railvieweradmin'),
         'desc' => get_string('tile_sections_desc', 'local_railvieweradmin'),
         'url' => new moodle_url('index_sections.php'),
-        'cap' => 'local/railvieweradmin:editsections',
+        'cap' => ['local/railvieweradmin:editsections', 'local/railvieweradmin:editoverlays', 'local/railvieweradmin:editebula'],
     ],
     [
         'icon' => '🛤️',
@@ -74,7 +78,7 @@ $tiles = [
         'title' => get_string('manage_overlays_nav', 'local_railvieweradmin'),
         'desc' => get_string('tile_overlays_desc', 'local_railvieweradmin'),
         'url' => new moodle_url('index_overlays.php'),
-        'cap' => 'local/railvieweradmin:editsections',
+        'cap' => ['local/railvieweradmin:editsections', 'local/railvieweradmin:editoverlays'],
     ],
     [
         'icon' => '👥',
@@ -95,7 +99,7 @@ $tiles = [
         'title' => get_string('retrieve_ebula_timetables', 'local_railvieweradmin'),
         'desc' => get_string('tile_ebula_desc', 'local_railvieweradmin'),
         'url' => new moodle_url('ebulas.php'),
-        'cap' => 'local/railvieweradmin:editsections',
+        'cap' => ['local/railvieweradmin:editsections', 'local/railvieweradmin:editebula'],
     ],
 ];
 
@@ -118,6 +122,21 @@ if (\local_railvieweradmin\learning::enabled()) {
         'desc' => get_string('tile_compliance_user_desc', 'local_railvieweradmin'),
         'url' => new moodle_url('compliance_user.php'), 'cap' => 'local/railvieweradmin:viewprogress'];
 }
+
+// Rollenzuordnung - nur mit dem eigenen Recht assignroles.
+$tiles[] = ['icon' => '👥', 'title' => get_string('roleassign_title', 'local_railvieweradmin'),
+    'desc' => get_string('tile_roleassign_desc', 'local_railvieweradmin'),
+    'url' => new moodle_url('role_assignments.php'), 'cap' => 'local/railvieweradmin:assignroles'];
+
+// Anbindung externer Systeme (Web-Service): Einrichtungsstatus und Anleitung.
+$tiles[] = ['icon' => '🔌', 'title' => get_string('apisetup_title', 'local_railvieweradmin'),
+    'desc' => get_string('tile_apisetup_desc', 'local_railvieweradmin'),
+    'url' => new moodle_url('api_setup.php'), 'cap' => 'local/railvieweradmin:managesettings'];
+
+// Audit-Log (Einstellungsänderungen) - nur mit dem eigenen Recht viewaudit.
+$tiles[] = ['icon' => '🧾', 'title' => get_string('audit_title', 'local_railvieweradmin'),
+    'desc' => get_string('tile_audit_desc', 'local_railvieweradmin'),
+    'url' => new moodle_url('audit.php'), 'cap' => 'local/railvieweradmin:viewaudit'];
 
 // Kartenkachel nur anzeigen, wenn die Kartenfunktion in den Settings aktiviert ist
 // (Feature-Schalter, siehe Implementierungsplan).
@@ -148,15 +167,16 @@ if (has_capability('local/railvieweradmin:managesettings', $context)) {
 // Kacheln thematisch gruppieren (Reihenfolge der Gruppen = Reihenfolge der Anzeige).
 $groupof = [
     'index_sections.php' => 'content', 'routes.php' => 'content', 'index_overlays.php' => 'content',
-    'ebulas.php' => 'content', 'import_data.php' => 'content', 'import_sections.php' => 'content', 'streckenmap.php' => 'content',
-    'einsatzstellen.php' => 'assign', 'assignments.php' => 'assign',
+    'einsatzstellen.php' => 'content', 'streckenmap.php' => 'content',
+    'assignments.php' => 'assign',
+    'ebulas.php' => 'config', 'import_data.php' => 'config', 'import_sections.php' => 'config',
     'methods.php' => 'config', 'experience_types.php' => 'config',
     'compliance.php' => 'reports', 'compliance_user.php' => 'reports',
-    'settings.php' => 'config',
+    'settings.php' => 'config', 'audit.php' => 'config', 'role_assignments.php' => 'config', 'api_setup.php' => 'config',
 ];
 $groups = ['content' => [], 'assign' => [], 'reports' => [], 'config' => []];
 foreach ($tiles as $tile) {
-    if (!empty($tile['cap']) && !has_capability($tile['cap'], $context)) {
+    if (!empty($tile['cap']) && !has_any_capability((array) $tile['cap'], $context)) {
         continue;
     }
     $base = basename($tile['url']->get_path());

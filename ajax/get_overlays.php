@@ -23,10 +23,11 @@
  */
 
 require_once(__DIR__.'/../../../config.php');
+require_once(__DIR__ . '/../lib.php');
 require_login();
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editoverlays'], $context);
 
 $sectionid = required_param('sectionid', PARAM_INT);
 
@@ -40,6 +41,9 @@ try {
                                 ['sectionid' => $sectionid], 
                                 'endtime DESC, id DESC');
     
+    require_once(__DIR__ . '/../lib.php');
+    $iconlist = local_railvieweradmin_overlay_icons();
+
     // Daten für JSON vorbereiten
     $overlay_data = [];
     foreach ($overlays as $overlay) {
@@ -56,6 +60,8 @@ try {
             'bordercolor' => $overlay->bordercolor ?? '#000000',
             'fixedboxwidth' => isset($overlay->fixedboxwidth) ? (int)$overlay->fixedboxwidth : null,
             'markerposition' => $overlay->markerposition ?? 'none',
+            'pause' => !empty($overlay->stopid),
+            'iconsymbol' => $iconlist[$overlay->icon ?? '']['symbol'] ?? '',
         ];
     }
 

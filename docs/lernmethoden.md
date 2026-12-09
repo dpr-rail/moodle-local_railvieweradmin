@@ -30,12 +30,14 @@ gilt der Auftrag erst nach deren Bestätigung als erledigt.
 
 ## CSV-Import von Abschnitten
 *Strecken → Abschnitte → CSV-Import.* Spalten `name`, `description`, `routename`, `video_source` (`vimeo|ignite|sharepoint|s3`),
-`video_ref`. Es gibt eine Vorschau mit Zeilenprüfung und eine Beispieldatei.
+`video_ref`, optional `duration_sec` (Sekunden oder `m:ss`/`h:mm:ss`). **Für S3-Videos ist die Dauer Pflicht** (sie lässt sich nicht automatisch ermitteln; Zeilen ohne Dauer werden in der Vorschau als Fehler abgelehnt). Dasselbe gilt im Abschnittsformular für Upload und S3; Vimeo, ignite.video und SharePoint melden die Dauer beim Auswählen selbst. Die Videodauer ist Rückfall für die Soll-Dauer in der Anforderungsmatrix. Es gibt eine Vorschau mit Zeilenprüfung und eine Beispieldatei.
 
 ## Webservice
 Zusätzlich zu den bisherigen Funktionen: `local_railvieweradmin_get_methods`, `local_railvieweradmin_get_experience_types`;
 `assign_routes` akzeptiert `experiencetypeid`, `waive`, `waivereason`; `get_user_progress` liefert `missing[]`,
-`declaration`, `ordercomplete` und die Dauer (Minuten).
+`declaration`, `ordercomplete` und die Dauer (Minuten). Seit v1.5.2 außerdem `report_rides` (Befahrungen melden) und
+`get_user_knowledge` (Kenntnisstand). Vollständige Beschreibung: `docs/api.md`; Einrichtungsstatus im Plugin unter
+*Einstellungen → API-Anbindung*.
 
 ## Daten-Import per CSV/ZIP (`import_data.php`)
 Kachel „Daten-Import (CSV/ZIP)“ (Recht `editsections`). Elf Dateitypen in dieser Reihenfolge: `methoden`, `erfahrungstypen`,
@@ -51,3 +53,34 @@ Berufserfahrungstyp und Methode – eine Zeile je Strecke × Typ, eine Spalte je
   Leere auszufüllende Zeilen werden beim Wiederimport übersprungen.
 * Nutzer in `zuweisungen` werden über Benutzername oder ID-Nummer gefunden; bei aktivem Feature ist der Berufserfahrungstyp
   erforderlich (oder es gibt nur einen aktiven Typ).
+
+
+## Streckenkenntnis mit Gültigkeit (Ablauf)
+*Einstellungen → Plugin-Einstellungen → „Gültigkeit der Streckenkenntnis“*; setzt dieses Lernmethoden-Feature voraus.
+
+* **Der Ablauf beginnt erst, wenn die Strecke vollständig gelernt ist** (Zuweisung abgeschlossen; eine erlassene Strecke zählt ab dem Erlassdatum).
+  Davor steht „Noch nicht vollständig gelernt“ ohne Datum.
+* Ab dem Ersterwerb gilt die Kenntnis **„Gültigkeit nach Ersterwerb“** Monate (Standard 6). Jedes weitere bestätigte Befahren oder Lernen (Fahrt, erneuter Videodurchlauf) setzt
+  das Ablaufdatum auf *Datum des Ereignisses + „Verlängerung je Befahren/Lernen“* Monate (Standard 12), nie früher als bisher.
+* Die Werte sind Standardwerte und lassen sich **je Strecke** überschreiben (Streckenformular; leer = Standard, 0 = unbegrenzt bzw. keine Verlängerung).
+* **Wiederaktivierung:** Ein Befahren nach Ablauf aktiviert die Kenntnis nur wieder, wenn seit dem letzten wirksamen Befahren/Lernen höchstens
+  „Wiederaktivierung nur innerhalb (Monate)“ vergangen sind (Standard 36, 0 = ohne Frist, Schalter „Abgelaufene Kenntnis durch Befahren wieder aktivieren“).
+  Danach ist ein Wiedererwerb nötig, spätere Befahrungen verlängern nichts; die Anzeige lautet „Abgelaufen – Wiedererwerb nötig“.
+* **Warnschwelle:** „Läuft bald ab“ ab so vielen Tagen vor Ablauf (Standard 60).
+* **Anzeige:** Lernende sehen unter „Streckenkenntnis und Ablauf“ (Button auf der Railviewer-Startseite) pro Strecke Erwerb, letzte Befahrungen/Lernvorgänge, Ablauf und Status;
+  Berechtigte dieselbe Tabelle im Nutzerbericht.
+* **Befahrungen per Schnittstelle** (`report_rides`) **verlängern nur**, sie lösen nie den Ersterwerb aus und zählen nicht für den Lernfortschritt.
+
+## Overlays: Symbole und Stopps
+* **Symbol:** In den Einstellungen („Overlay-Symbole“) steht die Auswahlliste (`schluessel|Bezeichnung|Symbol`, 16 Eisenbahn-Vorschläge: Gefahr, Halt, Signal,
+  Bahnübergang, Bahnhof, Bahnsteig, Weiche, Geschwindigkeit, Hinweis, Funk, Oberleitung, Tunnel, Brücke, Gefälle, Dunkelheit, Läutetafel). Im Overlay-Formular wählt man ein Symbol,
+  es wird mit der Textbox angezeigt (auch nur Symbol ohne Text). Gespeichert wird der Schlüssel; Änderungen der Liste wirken auf alle Overlays.
+* **Video anhalten:** Die Checkbox „Video am Startzeitpunkt anhalten“ im Overlay-Formular legt einen Stopp am Startzeitpunkt an (Bezeichnung optional, sonst der Overlay-Text) und
+  hält ihn synchron; beim Löschen des Overlays verschwindet der Stopp. Ein Overlay ohne Text und Symbol ist ein reiner Stopp und blendet keine Box ein.
+  Die frühere eigene Stopp-Verwaltung entfällt; bestehende Stopps wurden beim Upgrade (202612090025) in Overlays ohne Text überführt.
+* Beim Bearbeiten eines Overlays springt das Video zu dessen Startzeit.
+
+## Rollen
+Seit v1.5: vordefinierte Rollen (Administrator, Redakteur, Overlay-/Fahrplanpfleger, Zuweiser, Auswerter, Schnittstelle), Zuordnung unter
+*Einstellungen → Rollenzuordnung*. Details und Rechte: `docs/sicherheit.md`. Änderungen sind im Audit-Log (*Einstellungen → Audit-Log*) nachvollziehbar;
+Umfang und Benachrichtigung per Mail stellt der Plugin-Administrator in den Einstellungen ein.

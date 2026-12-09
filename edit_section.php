@@ -94,6 +94,16 @@ if ($id) {
     $section->node_ril100 = optional_param('node_ril100', '', PARAM_ALPHANUMEXT);
     $section->node_name = optional_param('node_name', '', PARAM_TEXT);
     $section->chain_json = optional_param('chain', '', PARAM_RAW);
+    // Noch nicht gespeicherte Kette aus der Kartenauswahl: Anzahl für die Anzeige im Formular
+    // aus dem übergebenen JSON ermitteln (die DB enthält vor dem ersten Speichern noch nichts).
+    if ($section->location_type === 'edge' && $section->chain_json !== '') {
+        $pendingchain = json_decode($section->chain_json, true);
+        if (is_array($pendingchain)) {
+            $edgecount = count(array_filter($pendingchain, function($link) {
+                return !empty($link['edge_id']) && !empty($link['direction']);
+            }));
+        }
+    }
     $suggestedname = optional_param('suggestedname', '', PARAM_TEXT);
     if ($suggestedname !== '') {
         $section->name = $suggestedname;
@@ -161,6 +171,10 @@ if ($mform->is_cancelled()) {
     if (in_array($data->video_source, ['vimeo', 'ignite', 'sharepoint'], true) && !empty($data->video_duration)) {
         $record->duration = (int) $data->video_duration;
     }
+    // Upload und S3: Dauer wird von Hand angegeben (Pflichtfeld, siehe section_form::validation()).
+    if (in_array($data->video_source, ['upload', 's3'], true)) {
+        $record->duration = (int) local_railvieweradmin_parse_duration((string) ($data->manual_duration ?? ''));
+    }
 
     
     // Datei-Upload nur wenn "upload" als Quelle gewählt wurde
@@ -183,10 +197,12 @@ if ($mform->is_cancelled()) {
 
     try {
         if ($record->id) {
+            \local_railvieweradmin\audit::log_update('railviewer_sections', $record, 'section');
             $DB->update_record('railviewer_sections', $record);
         } else {
             $record->timecreated = time();
             $record->id = $DB->insert_record('railviewer_sections', $record);
+            \local_railvieweradmin\audit::log('create', 'section', (int) $record->id, (string) $record->name);
         }
 
         // Datei speichern nur bei Upload-Quelle
@@ -243,6 +259,9 @@ if ($mform->is_cancelled()) {
     }
 }
 
+if (!empty($section->duration)) {
+    $section->manual_duration = local_railvieweradmin_format_duration((int) $section->duration);
+}
 $mform->set_data($section);
 $mform->display();
 

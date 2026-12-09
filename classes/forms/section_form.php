@@ -124,6 +124,16 @@ class section_form extends \moodleform {
         ]);
         $mform->hideIf('videofile', 'video_source', 'neq', 'upload');
 
+        // Videodauer: bei Upload und S3 kann das Plugin sie nicht selbst ermitteln, sie ist deshalb Pflicht. Sie
+        // ist Rückfall für die Soll-Dauer in der Anforderungsmatrix und Grundlage der Plausibilitätsprüfung
+        // der Wiedergabe. Vimeo/ignite/SharePoint melden die Dauer beim Auswählen selbst.
+        $mform->addElement('text', 'manual_duration', get_string('video_duration_manual', 'local_railvieweradmin'), ['size' => 10, 'placeholder' => 'm:ss']);
+        $mform->setType('manual_duration', PARAM_RAW_TRIMMED);
+        $mform->addHelpButton('manual_duration', 'video_duration_manual', 'local_railvieweradmin');
+        foreach (['vimeo', 'ignite', 'sharepoint'] as $externalsource) {
+            $mform->hideIf('manual_duration', 'video_source', 'eq', $externalsource);
+        }
+
         // Video-Auswahl für externe Anbieter (nur bei entsprechender Quelle sichtbar)
         $this->add_external_video_selector($mform, 'vimeo', 'select_vimeo_video_label');
         $this->add_external_video_selector($mform, 'ignite', 'select_ignite_video_label');
@@ -182,20 +192,20 @@ class section_form extends \moodleform {
                 <div id="' . $prefix . '-upload-panel" style="display:none;">
                     <p class="text-muted small">' . get_string('upload_size_hint', 'local_railvieweradmin') . '</p>
                     <div class="form-group">
-                        <label>' . get_string('upload_title', 'local_railvieweradmin') . '</label>
-                        <input type="text" id="' . $prefix . '-upload-title" class="form-control">
+                        <label for="' . $prefix . '-upload-title">' . get_string('upload_title', 'local_railvieweradmin') . '</label>
+                        <input type="text" id="' . $prefix . '-upload-title" class="form-control" autocomplete="off">
                     </div>
                     <div class="form-group">
-                        <label>' . get_string('description', 'local_railvieweradmin') . '</label>
+                        <label for="' . $prefix . '-upload-description">' . get_string('description', 'local_railvieweradmin') . '</label>
                         <textarea id="' . $prefix . '-upload-description" class="form-control" rows="3"></textarea>
                     </div>
                     <div class="form-group">
-                        <label>' . get_string('upload_status', 'local_railvieweradmin') . '</label>
+                        <label for="' . $prefix . '-upload-status">' . get_string('upload_status', 'local_railvieweradmin') . '</label>
                         <select id="' . $prefix . '-upload-status" class="form-control">' . $statusoptionshtml . '</select>' .
                         ($prefix === 'ignite' ? '<p class="text-muted small">' . get_string('ignite_publish_permission_hint', 'local_railvieweradmin') . '</p>' : '') . '
                     </div>
                     <div class="form-group">
-                        <label>' . get_string('upload_file', 'local_railvieweradmin') . '</label>
+                        <label for="' . $prefix . '-upload-file">' . get_string('upload_file', 'local_railvieweradmin') . '</label>
                         <input type="file" id="' . $prefix . '-upload-file" class="form-control" accept="video/*">
                     </div>
                     <button type="button" id="' . $prefix . '-upload-submit" class="btn btn-primary">' . get_string('upload_start', 'local_railvieweradmin') . '</button>
@@ -205,11 +215,11 @@ class section_form extends \moodleform {
         $html = '
         <div id="' . $prefix . '-selector-container" style="display:none;">
             <div class="railviewer-video-selector-wrap">
-                <label>' . get_string($labelstring, 'local_railvieweradmin') . '</label>
+                <span class="d-block font-weight-bold mb-2">' . get_string($labelstring, 'local_railvieweradmin') . '</span>
 ' . $modetogglehtml . '
                 <div id="' . $prefix . '-search-panel">
                     <div class="' . $prefix . '-controls mb-3">
-                        <input type="text" id="' . $prefix . '-search" class="form-control" placeholder="' . get_string('search_videos', 'local_railvieweradmin') . '" style="margin-bottom: 10px;">
+                        <input type="text" id="' . $prefix . '-search" class="form-control" autocomplete="off" aria-label="' . s(get_string('search_videos', 'local_railvieweradmin')) . '" placeholder="' . get_string('search_videos', 'local_railvieweradmin') . '" style="margin-bottom: 10px;">
                         <button type="button" id="load-' . $prefix . '-videos" class="btn btn-secondary">' . get_string('load_videos', 'local_railvieweradmin') . '</button>
                         <button type="button" id="refresh-' . $prefix . '-videos" class="btn btn-outline-secondary">' . get_string('refresh_videos', 'local_railvieweradmin') . '</button>
                     </div>
@@ -240,12 +250,12 @@ class section_form extends \moodleform {
     }
 
     private function add_s3_selector($mform) {
-        $html = '<div id="s3-selector-container">'
-            . '<label>' . get_string('s3_select_label', 'local_railvieweradmin') . '</label>'
-            . '<input type="text" id="s3-prefix" class="form-control mb-2" placeholder="' . s(get_string('s3_filter_prefix', 'local_railvieweradmin')) . '">'
+        $html = '<div id="s3-selector-container" style="display:none;">'
+            . '<label for="s3-object-list">' . get_string('s3_select_label', 'local_railvieweradmin') . '</label>'
+            . '<input type="text" id="s3-prefix" class="form-control mb-2" autocomplete="off" aria-label="' . s(get_string('s3_filter_prefix', 'local_railvieweradmin')) . '" placeholder="' . s(get_string('s3_filter_prefix', 'local_railvieweradmin')) . '">'
             . '<select id="s3-object-list" class="form-control mb-2" size="8"></select>'
             . '<button type="button" id="s3-load-more" class="btn btn-outline-secondary mb-3" style="display:none;">' . get_string('s3_load_more', 'local_railvieweradmin') . '</button>'
-            . '<div><label>' . get_string('s3_upload_label', 'local_railvieweradmin') . '</label>'
+            . '<div><label for="s3-upload-file">' . get_string('s3_upload_label', 'local_railvieweradmin') . '</label>'
             . '<input type="file" id="s3-upload-file" class="form-control-file d-block" accept="video/*">'
             . '<progress id="s3-upload-progress" value="0" max="100" style="display:none;width:100%;"></progress></div>'
             . '<div id="s3-status" class="mt-2"></div>'
@@ -333,6 +343,8 @@ class section_form extends \moodleform {
 
                 function onSource() {
                     var sel = document.getElementById("id_video_source");
+                    var cont = document.getElementById("s3-selector-container");
+                    if (cont) { cont.style.display = (sel && sel.value === "s3") ? "block" : "none"; }
                     if (sel && sel.value === "s3" && !loaded) { load(false); }
                 }
                 var src = document.getElementById("id_video_source");
@@ -835,6 +847,13 @@ class section_form extends \moodleform {
 
         if ($data['video_source'] === 'sharepoint' && empty($data['sharepoint_video_id'])) {
             $errors['sharepoint_video_id'] = get_string('sharepoint_video_required', 'local_railvieweradmin');
+        }
+
+        if (in_array($data['video_source'], ['upload', 's3'], true)) {
+            $seconds = local_railvieweradmin_parse_duration((string) ($data['manual_duration'] ?? ''));
+            if ($seconds === null || $seconds <= 0 || $seconds > 86400) {
+                $errors['manual_duration'] = get_string('video_duration_required', 'local_railvieweradmin');
+            }
         }
 
         return $errors;

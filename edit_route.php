@@ -54,6 +54,8 @@ if ($id) {
     $route->description = '';
     $route->pairedrouteid = null;
     $route->direction = null;
+    $route->valid_initial_months = null;
+    $route->valid_renewal_months = null;
     $selectedsections = [];
 }
 
@@ -75,8 +77,18 @@ if ($mform->is_cancelled()) {
     $newpairedrouteid = (int) $data->pairedrouteid;
     $newdirection = $newpairedrouteid ? $data->direction : null;
     unset($data->pairedrouteid, $data->direction);
+    foreach (['valid_initial_months', 'valid_renewal_months'] as $f) {
+        $data->$f = (isset($data->$f) && $data->$f !== '') ? (int) $data->$f : null;
+    }
 
     if ($data->id) {
+        // Audit: Feldänderungen plus geänderte Abschnittsliste (Reihenfolge zählt).
+        $oldsections = array_values($DB->get_fieldset_select('railviewer_route_sections', 'sectionid', 'routeid = ? ORDER BY sortorder', [$data->id]));
+        $newsections = array_values($data->sections);
+        $extra = ($oldsections == $newsections) ? [] : ['sections' => [implode(',', $oldsections), implode(',', $newsections)]];
+        \local_railvieweradmin\audit::log_update('railviewer_routes', (object) ['id' => $data->id, 'name' => $data->name,
+            'description' => $data->description, 'valid_initial_months' => $data->valid_initial_months,
+            'valid_renewal_months' => $data->valid_renewal_months], 'route', 'name', $extra);
         $DB->update_record('railviewer_routes', $data);
         $DB->delete_records('railviewer_route_sections', ['routeid' => $data->id]);
         foreach ($data->sections as $sortorder => $sectionid) {
@@ -90,8 +102,12 @@ if ($mform->is_cancelled()) {
     } else {
         $routeid = $DB->insert_record('railviewer_routes', (object)[
             'name' => $data->name,
-            'description' => $data->description
+            'description' => $data->description,
+            'valid_initial_months' => $data->valid_initial_months,
+            'valid_renewal_months' => $data->valid_renewal_months,
         ]);
+        \local_railvieweradmin\audit::log('create', 'route', (int) $routeid, (string) $data->name,
+            ['sections' => implode(',', array_values($data->sections))]);
         foreach ($data->sections as $sortorder => $sectionid) {
             $DB->insert_record('railviewer_route_sections', (object)[
                 'routeid' => $routeid,
@@ -114,6 +130,8 @@ $dataform->description = $route->description;
 $dataform->sections = $selectedsections;
 $dataform->pairedrouteid = (int) ($route->pairedrouteid ?? 0);
 $dataform->direction = $route->direction ?? '';
+$dataform->valid_initial_months = $route->valid_initial_months ?? '';
+$dataform->valid_renewal_months = $route->valid_renewal_months ?? '';
 
 $mform->set_data($dataform);
 $mform->display();

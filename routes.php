@@ -38,6 +38,7 @@ if ($deleteid) {
     // Erst die Paarung lösen (falls vorhanden) - der Partner wird dadurch zu einer normalen,
     // unverknüpften Strecke statt versehentlich mitgelöscht zu werden.
     local_railvieweradmin_update_route_pairing($deleteid, 0, null);
+    \local_railvieweradmin\audit::log_delete('railviewer_routes', (int) $deleteid, 'route');
     $DB->delete_records('railviewer_route_sections', ['routeid' => $deleteid]);
     $DB->delete_records('railviewer_routes', ['id' => $deleteid]);
     $transaction->allow_commit();

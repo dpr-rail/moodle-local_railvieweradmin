@@ -23,6 +23,7 @@
  */
 
 require_once(__DIR__.'/../../config.php');
+require_once(__DIR__ . '/lib.php');
 require_login();
 
 // Absoluter Pfad, damit die Validierung unabhängig vom aktuellen Arbeitsverzeichnis des
@@ -30,7 +31,7 @@ require_login();
 $schemaFile = __DIR__ . '/ebulabfpl_v_1_3.xsd';
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editebula'], $context);
 
 $id = optional_param('id', 0, PARAM_INT);
 $sectionid = optional_param('sectionid', 0, PARAM_INT);
@@ -56,7 +57,7 @@ if ($xmlstring === '') {
 libxml_use_internal_errors(true); // Fehler sammeln
 
 $dom = new DOMDocument();
-$dom->loadXML($xmlstring); // statt load()
+$dom->loadXML($xmlstring, LIBXML_NONET); // statt load()
 
 if (!$dom) {
     echo "❌ " . get_string('xml_parse_error', 'local_railvieweradmin') . "<br>";
@@ -64,6 +65,7 @@ if (!$dom) {
         echo "<pre>" . htmlentities($error->message) . "</pre>";
     }
     libxml_clear_errors();
+    echo $OUTPUT->footer();
     exit;
 }
 
@@ -79,7 +81,7 @@ if (!$dom->schemaValidate($schemaFile)) {
 
 libxml_use_internal_errors(true);  // Fehler intern sammeln
 
-$xml = simplexml_load_string($xmlstring);
+$xml = simplexml_load_string($xmlstring, 'SimpleXMLElement', LIBXML_NONET);
 
 if ($xml === false) {
     echo "❌ " . get_string('xml_simplexml_load_error', 'local_railvieweradmin') . "<br>";
@@ -87,6 +89,7 @@ if ($xml === false) {
         echo htmlspecialchars($error->message) . "<br>";
     }
     libxml_clear_errors();
+    echo $OUTPUT->footer();
     exit;
 }
 
@@ -96,29 +99,38 @@ $nsUri = $namespaces[$nsPrefix];
 
 $xml->registerXPathNamespace('ns', $nsUri);
 
-echo "<!DOCTYPE html><html lang='de'><head><meta charset='UTF-8'><title>" . get_string('bfpl_tables', 'local_railvieweradmin') . "</title>";
 echo "<style>
-    table {border-collapse: collapse; width: 100%;}
-    td, th {border-left: 1px solid #ccc; border-right: 1px solid black; padding: 4px; text-align: left;}
-    .simplified {border: 1px solid black; border-collapse: collapse; width: 100%; margin-bottom: 0.5em;}
-    .simplified td, .simplified th {border-left: 1px solid black; border-right: 1px solid black; padding: 2px;}
-    .simplified td:first-child, .simplified th:first-child {border-left: none;}
-    .simplified td:last-child, .simplified th:last-child {border-right: none;}
-    .inverse-speed { background-color: black; color: white; }
+    #ebula-show table {border-collapse: collapse; width: 100%;}
+    #ebula-show td, #ebula-show th {border-left: 1px solid #ccc; border-right: 1px solid black; padding: 4px; text-align: left;}
+    #ebula-show .simplified {border: 1px solid black; border-collapse: collapse; width: 100%; margin-bottom: 0.5em;}
+    #ebula-show .simplified td, #ebula-show .simplified th {border-left: 1px solid black; border-right: 1px solid black; padding: 2px;}
+    #ebula-show .simplified td:first-child, #ebula-show .simplified th:first-child {border-left: none;}
+    #ebula-show .simplified td:last-child, #ebula-show .simplified th:last-child {border-right: none;}
+    #ebula-show .inverse-speed { background-color: black; color: white; }
 </style>";
-echo "</head><body>";
+echo "<div id='ebula-show'>";
+
+// Ausgabe puffern, damit am Seitenanfang ein Inhaltsverzeichnis stehen kann, das erst nach dem
+// Durchlauf aller Tabellen vollständig bekannt ist.
+ob_start();
+$toc = [];
+$tocn = 0;
 
 foreach ($xml->xpath('//ns:BfplTabelle') as $tabelle) {
+    $tocn++;
     $tabelleChildren = $tabelle->children($nsUri);
     $typeEntry = (string)$tabelle['typeEntry'];
     $fahrwegname = (string)$tabelleChildren->Fahrwegname;
     $referencedid = (string)$tabelle['id'] ?? null;
 
-    echo "<h2";
+    $toc[$tocn] = $typeEntry . ' – ' . $fahrwegname;
+    // Nur der Regelweg ist standardmäßig aufgeklappt, alle Alternativen eingeklappt.
+    echo "<details id='tbl-{$tocn}'" . ($typeEntry === 'Regelweg' ? ' open' : '') . "><summary style='cursor:pointer'>";
+    echo "<h2 style='display:inline'";
     if ($referencedid) {
         echo ' id="' . htmlspecialchars($referencedid) . '"';
     }
-    echo '>' . htmlspecialchars($typeEntry . ' – ' . $fahrwegname) . "</h2>";
+    echo '>' . htmlspecialchars($typeEntry . ' – ' . $fahrwegname) . "</h2></summary>";
 
     $gruppen = ['links' => [], 'rechts' => []];
 
@@ -284,6 +296,9 @@ foreach ($xml->xpath('//ns:BfplTabelle') as $tabelle) {
         }
     }
 
+    // Einstellung "Übernommene Elemente" anwenden (Zeilen und Neigung/Radius-Spalten).
+    $gruppen = local_railvieweradmin_ebula_filter_groups($gruppen);
+
     // Übersichtstabelle oberhalb – reduzierte Darstellung
     foreach (['links', 'rechts'] as $seite) {
         $filterEintraege = [];
@@ -325,7 +340,7 @@ foreach ($xml->xpath('//ns:BfplTabelle') as $tabelle) {
         }
 
         // Ausgabe der Übersichtstabelle
-        echo "<h3>⏫ " . get_string('overview', 'local_railvieweradmin') . " (" . get_string('track_position', 'local_railvieweradmin', ucfirst($seite)) . ")</h3>";
+        echo "<h3 id='tbl-{$tocn}-ov-{$seite}'>⏫ " . get_string('overview', 'local_railvieweradmin') . " (" . get_string('track_position', 'local_railvieweradmin', ucfirst($seite)) . ")</h3>";
         echo "<table class='simplified'>";
         echo "<tr><th>" . get_string('km', 'local_railvieweradmin') . "</th><th>" . get_string('speed', 'local_railvieweradmin') . "</th><th>" . get_string('operating_point', 'local_railvieweradmin') . "</th></tr>";
         foreach ($filterEintraege as $row) {
@@ -348,11 +363,14 @@ foreach ($xml->xpath('//ns:BfplTabelle') as $tabelle) {
 
     // Ausgabe der Tabellen je Gruppe
     foreach (['links', 'rechts'] as $seite) {
-        echo "<h3>" . get_string('track_position', 'local_railvieweradmin', ucfirst($seite)) . "</h3>";
+        echo "<h3 id='tbl-{$tocn}-det-{$seite}'>" . get_string('track_position', 'local_railvieweradmin', ucfirst($seite)) . "</h3>";
         echo "<table>";
         echo "<tr><th>" . get_string('route', 'local_railvieweradmin') . "</th><th>" . get_string('km', 'local_railvieweradmin') . "</th><th>" . get_string('distance', 'local_railvieweradmin') . "</th><th>" . get_string('type_entry', 'local_railvieweradmin') . "</th><th>" . get_string('gradient', 'local_railvieweradmin') . "</th><th>" . get_string('radius', 'local_railvieweradmin') . "</th><th>" . get_string('track_position_short', 'local_railvieweradmin') . "</th><th>" . get_string('speed', 'local_railvieweradmin') . "</th><th>" . get_string('operating_point', 'local_railvieweradmin') . "</th><th>" . get_string('width', 'local_railvieweradmin') . "</th><th>" . get_string('length', 'local_railvieweradmin') . "</th><th>" . get_string('info', 'local_railvieweradmin') . "</th><th>" . get_string('saw_lines', 'local_railvieweradmin') . "</th></tr>";
 
         foreach ($gruppen[$seite] as $eintrag) {
+            if (!local_railvieweradmin_ebula_entry_enabled($eintrag)) {
+                continue;
+            }
             echo "<tr" . ($eintrag['id'] ? " id='" . htmlspecialchars($eintrag['id']) . "'" : "") . ">";
             echo "<td>" . htmlspecialchars($eintrag['strecke']) . "</td>";
             echo "<td>" . htmlspecialchars($eintrag['km']) . "</td>";
@@ -381,7 +399,49 @@ foreach ($xml->xpath('//ns:BfplTabelle') as $tabelle) {
 
         echo "</table><hr>";
     }
+    echo "</details>";
 }
 
-echo "</body></html>";
+$body = ob_get_clean();
+
+// Inhaltsverzeichnis: je Fahrweg-Tabelle eine Zeile mit Sprunglinks zu Übersicht und Detailtabelle.
+if ($toc) {
+    echo "<h2>" . get_string('ebula_toc', 'local_railvieweradmin') . "</h2>";
+    echo "<table class='simplified'><tr><th>" . get_string('bfpl_tables', 'local_railvieweradmin') . "</th>";
+    foreach (['links', 'rechts'] as $seite) {
+        echo "<th>" . get_string('overview', 'local_railvieweradmin') . " ("
+            . htmlspecialchars(get_string('track_position', 'local_railvieweradmin', ucfirst($seite))) . ")</th>";
+        echo "<th>" . get_string('details', 'local_railvieweradmin') . " ("
+            . htmlspecialchars(get_string('track_position', 'local_railvieweradmin', ucfirst($seite))) . ")</th>";
+    }
+    echo "</tr>";
+    foreach ($toc as $n => $title) {
+        echo "<tr><td><a href='#tbl-{$n}'>" . htmlspecialchars($title) . "</a></td>";
+        foreach (['links', 'rechts'] as $seite) {
+            echo "<td><a href='#tbl-{$n}-ov-{$seite}'>↓</a></td>";
+            echo "<td><a href='#tbl-{$n}-det-{$seite}'>↓</a></td>";
+        }
+        echo "</tr>";
+    }
+    echo "</table><hr>";
+}
+echo $body;
+
+echo "<script>
+(function() {
+    // Sprungziel (Inhaltsverzeichnis, Abzweigung/Fortsetzung) in eingeklappten Bereichen aufklappen.
+    function openTarget() {
+        var id = decodeURIComponent(location.hash.replace(/^#/, ''));
+        var el = id ? document.getElementById(id) : null;
+        for (var p = el; p; p = p.parentElement) {
+            if (p.tagName === 'DETAILS') { p.open = true; }
+        }
+        if (el) { el.scrollIntoView(); }
+    }
+    window.addEventListener('hashchange', openTarget);
+    openTarget();
+})();
+</script>";
+echo "</div>";
+echo $OUTPUT->footer();
 ?>

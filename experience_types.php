@@ -62,9 +62,11 @@ if ($action = optional_param('action', '', PARAM_ALPHA)) {
         }
         if ($id) {
             $record->id = $id;
+            \local_railvieweradmin\audit::log_update('railviewer_experience_types', $record, 'experience_type');
             $DB->update_record('railviewer_experience_types', $record);
         } else {
-            $DB->insert_record('railviewer_experience_types', $record);
+            $newtypeid = $DB->insert_record('railviewer_experience_types', $record);
+            \local_railvieweradmin\audit::log('create', 'experience_type', (int) $newtypeid, (string) $record->name);
         }
         redirect($self, get_string('record_saved', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);
     } else if ($action === 'delete' && $id) {
@@ -73,6 +75,7 @@ if ($action = optional_param('action', '', PARAM_ALPHA)) {
                 || $DB->record_exists('railviewer_route_reqs', ['experiencetypeid' => $id])) {
             redirect($self, get_string('experience_type_in_use', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_WARNING);
         }
+        \local_railvieweradmin\audit::log_delete('railviewer_experience_types', (int) $id, 'experience_type');
         $DB->delete_records('railviewer_experience_types', ['id' => $id]);
         redirect($self, get_string('record_deleted', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);
     }

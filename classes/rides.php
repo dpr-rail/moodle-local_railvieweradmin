@@ -128,6 +128,91 @@ class rides {
         return (int) $rideid;
     }
 
+    /**
+     * Nimmt eine von einem Fremdsystem gemeldete Befahrung entgegen (Webservice report_rides).
+     * Die Fahrt gilt sofort als bestätigt, zählt aber NICHT für den Lernfortschritt/Ersterwerb,
+     * sondern nur als Verlängerung der Streckenkenntnis einer bereits erworbenen Strecke.
+     *
+     * Idempotent: dieselbe externalref desselben Nutzers legt nie eine zweite Fahrt an.
+     *
+     * @param array $in userid, routeid, methodid, ridedate, trainnumber, externalref, reporter (optional),
+     *        fromsectionid/tosectionid (optional, Standard: ganze Strecke)
+     * @return array [int Fahrt-ID, bool neu angelegt]
+     * @throws \moodle_exception bei ungültigen Eingaben
+     */
+    public static function report(array $in): array {
+        global $DB;
+
+        $userid = (int) $in['userid'];
+        $user = $DB->get_record('user', ['id' => $userid, 'deleted' => 0]);
+        if (!$user) {
+            throw new \moodle_exception('ride_invalid_user', 'local_railvieweradmin');
+        }
+        $externalref = trim((string) $in['externalref']);
+        if ($externalref === '' || \core_text::strlen($externalref) > 100) {
+            throw new \moodle_exception('ride_invalid_externalref', 'local_railvieweradmin');
+        }
+        $existing = $DB->get_record('railviewer_rides', ['userid' => $userid, 'externalref' => $externalref, 'source' => 'api'], 'id');
+        if ($existing) {
+            return [(int) $existing->id, false];
+        }
+
+        $assignment = $DB->get_record_sql(
+            'SELECT * FROM {railviewer_assignments} WHERE userid = :u AND routeid = :r ORDER BY id',
+            ['u' => $userid, 'r' => (int) $in['routeid']], IGNORE_MULTIPLE);
+        if (!$assignment) {
+            throw new \moodle_exception('ride_no_assignment', 'local_railvieweradmin');
+        }
+        $method = $DB->get_record('railviewer_methods', ['id' => (int) $in['methodid'], 'enabled' => 1]);
+        if (!$method) {
+            throw new \moodle_exception('ride_invalid', 'local_railvieweradmin');
+        }
+        $sections = array_values(learning::route_sections((int) $assignment->routeid));
+        if (!$sections) {
+            throw new \moodle_exception('ride_invalid_range', 'local_railvieweradmin');
+        }
+        $index = [];
+        foreach ($sections as $i => $s) {
+            $index[(int) $s->id] = $i;
+        }
+        $from = !empty($in['fromsectionid']) ? (int) $in['fromsectionid'] : (int) $sections[0]->id;
+        $to = !empty($in['tosectionid']) ? (int) $in['tosectionid'] : (int) end($sections)->id;
+        if (!isset($index[$from]) || !isset($index[$to]) || $index[$from] > $index[$to]) {
+            throw new \moodle_exception('ride_invalid_range', 'local_railvieweradmin');
+        }
+        $trainnumber = trim((string) $in['trainnumber']);
+        if ($trainnumber === '' || \core_text::strlen($trainnumber) > 30) {
+            throw new \moodle_exception('ride_invalid_train', 'local_railvieweradmin');
+        }
+        $ridedate = (int) $in['ridedate'];
+        if ($ridedate <= 0 || $ridedate > time() + DAYSECS || $ridedate < time() - 10 * 365 * DAYSECS) {
+            throw new \moodle_exception('ride_invalid_date', 'local_railvieweradmin');
+        }
+        $reporter = trim((string) ($in['reporter'] ?? ''));
+
+        $transaction = $DB->start_delegated_transaction();
+        $rideid = $DB->insert_record('railviewer_rides', (object) [
+            'assignmentid' => $assignment->id, 'userid' => $userid, 'routeid' => $assignment->routeid,
+            'methodid' => $method->id, 'ridedate' => $ridedate, 'trainnumber' => $trainnumber,
+            'fromsectionid' => $from, 'tosectionid' => $to, 'timecreated' => time(),
+            'isexternal' => 1, 'trainerid' => null, 'evu' => 'API',
+            'trainername' => \core_text::substr($reporter !== '' ? $reporter : 'API', 0, 255),
+            'status' => 'confirmed', 'rejectreason' => null, 'timeresponded' => time(),
+            'source' => 'api', 'externalref' => $externalref,
+        ]);
+        for ($i = $index[$from]; $i <= $index[$to]; $i++) {
+            $DB->insert_record('railviewer_ride_sections', (object) ['rideid' => $rideid, 'sectionid' => $sections[$i]->id]);
+        }
+        $transaction->allow_commit();
+
+        audit::log('create', 'compliance', (int) $rideid, audit::assignment_label($userid, (int) $assignment->routeid), [
+            'source' => 'api', 'externalref' => $externalref, 'train' => $trainnumber, 'ridedate' => userdate($ridedate),
+        ]);
+        // Bewusst kein Fortschrittsabgleich: gemeldete Befahrungen zählen nicht für den Ersterwerb
+        // (siehe learning::status), sie verlängern nur die Gültigkeit der Streckenkenntnis.
+        return [(int) $rideid, true];
+    }
+
     /** PNG-DataURL prüfen und in Binärdaten wandeln. */
     private static function decode_signature(string $dataurl): string {
         if (strpos($dataurl, 'data:image/png;base64,') !== 0) {
@@ -223,6 +308,10 @@ class rides {
             return;
         }
         $DB->set_field('railviewer_rides', 'status', 'revoked', ['id' => $rideid]);
+        $assignment = $DB->get_record('railviewer_assignments', ['id' => $ride->assignmentid], 'id, userid, routeid');
+        \local_railvieweradmin\audit::log('revoke', 'compliance', (int) $rideid,
+            $assignment ? audit::assignment_label((int) $assignment->userid, (int) $assignment->routeid) : '',
+            ['methodid' => (int) ($ride->methodid ?? 0), 'userid' => (int) ($ride->userid ?? 0), 'Fahrt widerrufen' => 1]);
         local_railvieweradmin_sync_assignment_progress($ride->assignmentid);
     }
 

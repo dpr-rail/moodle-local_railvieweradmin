@@ -112,6 +112,7 @@ if ($mform->is_cancelled()) {
 } else if ($data = $mform->get_data()) {
     if ($data->id) {
         // Bestehende Zuweisung bearbeiten: weiterhin genau ein Nutzer, die Zeile existiert schon.
+        \local_railvieweradmin\audit::log_update('railviewer_assignments', $data, 'assignment', '');
         $DB->update_record('railviewer_assignments', $data);
         redirect(new moodle_url('assignments.php'), get_string('assignment_saved', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);
     } else {
@@ -148,7 +149,10 @@ if ($mform->is_cancelled()) {
                 unset($record->id, $record->assignbothdirections, $record->einsatzstelleid);
                 $record->userid = $selecteduserid;
                 $record->routeid = $targetrouteid;
-                $DB->insert_record('railviewer_assignments', $record);
+                $newassignmentid = $DB->insert_record('railviewer_assignments', $record);
+                \local_railvieweradmin\audit::log('create', 'assignment', (int) $newassignmentid,
+                    \local_railvieweradmin\audit::assignment_label((int) $selecteduserid, (int) $targetrouteid),
+                    ['required_views' => (int) ($record->required_views ?? 0)]);
                 $created++;
             }
         }

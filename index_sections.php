@@ -28,7 +28,15 @@ require_login();
 require_once($CFG->dirroot . '/local/railvieweradmin/classes/forms/section_form.php');
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+// Die Abschnittsliste ist der Einstieg zu Overlays und Fahrplänen - deshalb auch mit den
+// Spezialrechten editoverlays/editebula erreichbar (Bearbeiten/Löschen der Abschnitte selbst
+// bleibt weiter an editsections/deletesections gebunden, siehe Aktionen unten).
+local_railvieweradmin_require_any([
+    'local/railvieweradmin:editsections', 'local/railvieweradmin:editoverlays', 'local/railvieweradmin:editebula',
+], $context);
+$caneditsections = has_capability('local/railvieweradmin:editsections', $context);
+$canoverlays = has_any_capability(['local/railvieweradmin:editsections', 'local/railvieweradmin:editoverlays'], $context);
+$canebula = has_any_capability(['local/railvieweradmin:editsections', 'local/railvieweradmin:editebula'], $context);
 
 $PAGE->set_context($context);
 $PAGE->set_url(new moodle_url('/local/railvieweradmin/index_sections.php'));
@@ -47,14 +55,12 @@ $action = optional_param('action', '', PARAM_ALPHA);
 if ($action === 'delete' && $id) {
     require_sesskey();
     require_capability('local/railvieweradmin:deletesections', $context);
+    \local_railvieweradmin\audit::log_delete('railviewer_sections', (int) $id, 'section');
     $DB->delete_records('railviewer_sections', ['id' => $id]);
     redirect(new moodle_url('/local/railvieweradmin/index_sections.php'), get_string('record_deleted', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);
 }
 else if ($action === 'overlays' && $id) {
     redirect(new moodle_url('/local/railvieweradmin/index_section_overlays.php?sectionid='.$id));
-}
-else if ($action === 'stops' && $id) {
-    redirect(new moodle_url('/local/railvieweradmin/index_section_stops.php?sectionid='.$id));
 }
 
 // Anzeige
@@ -114,7 +120,9 @@ if ($sections) {
         }
         
         // Optional: Dauer aus Beschreibung extrahieren oder leerlassen
-        $dauer = ''; // z.B. parse_duration($s->description);
+        // Videodauer des Abschnitts (Sekunden, aus Vimeo/ignite/SharePoint beim Auswählen übernommen); sie ist
+        // auch der Rückfall für die Soll-Dauer, wenn in der Anforderungsmatrix nichts eingetragen ist.
+        $dauer = !empty($s->duration) ? s(sprintf('%d:%02d', intdiv((int) $s->duration, 60), (int) $s->duration % 60) . ' min') : '–';
 
         // Vor dem Löschen warnen, falls der Abschnitt noch von Strecken (und darüber von
         // Nutzer-Zuweisungen) verwendet wird - ein Löschen würde sonst verwaiste Referenzen
@@ -131,15 +139,22 @@ if ($sections) {
             $confirmmessage = get_string('confirm_delete', 'local_railvieweradmin');
         }
 
-        $actions = html_writer::link($editurl, get_string('edit', 'local_railvieweradmin')) . local_railvieweradmin_delete_link($deleteurl, [
-                       'onclick' => 'return confirm(' . json_encode($confirmmessage) . ');',
-                   ]) . ' | ' .
-                   html_writer::link($overlaysurl, get_string('edit_overlays', 'local_railvieweradmin')) . ' | ' .
-                   html_writer::link($ebulaurl, get_string('select_ebula_schedule', 'local_railvieweradmin'));
-        
-        if (!empty($ebulaassigned) && $ebulaassigned === true) {
-            $actions .= ' | ' . html_writer::link($ebulamapurl, get_string('map_ebula_schedule_to_video', 'local_railvieweradmin'));
+        $actionlinks = [];
+        if ($caneditsections) {
+            $actionlinks[] = html_writer::link($editurl, get_string('edit', 'local_railvieweradmin')) . local_railvieweradmin_delete_link($deleteurl, [
+                'onclick' => 'return confirm(' . json_encode($confirmmessage) . ');',
+            ]);
         }
+        if ($canoverlays) {
+            $actionlinks[] = html_writer::link($overlaysurl, get_string('edit_overlays', 'local_railvieweradmin'));
+        }
+        if ($canebula) {
+            $actionlinks[] = html_writer::link($ebulaurl, get_string('select_ebula_schedule', 'local_railvieweradmin'));
+            if (!empty($ebulaassigned) && $ebulaassigned === true) {
+                $actionlinks[] = html_writer::link($ebulamapurl, get_string('map_ebula_schedule_to_video', 'local_railvieweradmin'));
+            }
+        }
+        $actions = implode(' | ', $actionlinks);
         
         $namecell = format_string($s->name);
         if (!empty($s->location_type)) {

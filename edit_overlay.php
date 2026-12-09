@@ -27,7 +27,7 @@ require_once(__DIR__.'/lib.php');
 require_login();
 $context = context_system::instance();
 $PAGE->set_context($context);
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editoverlays'], $context);
 
 $id = optional_param('id', 0, PARAM_INT);
 $sectionid = optional_param('sectionid', 0, PARAM_INT);
@@ -46,6 +46,9 @@ $defaultvalues = [
 if ($id) {
     $overlay = $DB->get_record('railviewer_overlays', ['id' => $id], '*', MUST_EXIST);
     $sectionid = $overlay->sectionid;
+    $linkedstop = !empty($overlay->stopid) ? $DB->get_record('railviewer_stops', ['id' => $overlay->stopid]) : false;
+    $overlay->pausevideo = $linkedstop ? 1 : 0;
+    $overlay->stopname = $linkedstop ? $linkedstop->name : '';
 } else {
     // Ermittle den höchsten endtime für diese sectionid
     $maxendtime = $DB->get_field_sql(
@@ -70,6 +73,8 @@ if ($id) {
     $overlay->bordercolor = $defaultvalues['bordercolor'];
     $overlay->markerposition = $defaultvalues['markerposition'];
     $overlay->fixedboxwidth = 0;
+    $overlay->pausevideo = 0;
+    $overlay->stopname = '';
 }
 
 $mform = new \local_railvieweradmin\forms\overlay_form(null, ['defaults' => $defaultvalues]);
@@ -80,12 +85,20 @@ if (optional_param('ajax', 0, PARAM_INT) && $_SERVER['REQUEST_METHOD'] === 'POST
     
     try {
         if ($mform->is_submitted() && $data = $mform->get_data()) {
+            $pausevideo = !empty($data->pausevideo);
+            $stopname = (string) ($data->stopname ?? '');
+            unset($data->pausevideo, $data->stopname);
             if ($data->id) {
+                \local_railvieweradmin\audit::log_update('railviewer_overlays', $data, 'overlay');
                 $DB->update_record('railviewer_overlays', $data);
+                local_railvieweradmin_sync_overlay_stop((int) $data->id, $pausevideo, $stopname);
                 $message = get_string('overlay_updated', 'local_railvieweradmin');
             } else {
                 unset($data->id);
-                $DB->insert_record('railviewer_overlays', $data);
+                $newoverlayid = $DB->insert_record('railviewer_overlays', $data);
+                local_railvieweradmin_sync_overlay_stop((int) $newoverlayid, $pausevideo, $stopname);
+                \local_railvieweradmin\audit::log('create', 'overlay', (int) $newoverlayid, (string) ($data->name ?? ''),
+                    ['sectionid' => (int) ($data->sectionid ?? 0)]);
                 $message = get_string('overlay_created', 'local_railvieweradmin');
             }
 
@@ -169,7 +182,6 @@ $PAGE->requires->js_init_code("
 
 
 $mform->set_data($overlay);
-echo "<table><tr><td>";
 echo '<div class="overlay-editor-container">';
 echo '<div class="overlay-form">';
 $mform->display();
@@ -218,7 +230,6 @@ $PAGE->requires->js_init_code($js);
 
 
 echo '</div>';
-echo "</td><td>";
 echo '<div class="overlaybox">';
 
 // Video-Vorschau laden
@@ -280,6 +291,24 @@ if ($sectionid) {
         #videocontainer {
             position: relative;
             display: inline-block;
+            max-width: 100%;
+            vertical-align: top;
+        }
+        /* Natives Video (auch Hochformat) behält sein Seitenverhältnis, wird aber begrenzt. */
+        #videocontainer video {
+            display: block;
+            width: auto;
+            height: auto;
+            max-width: 100%;
+            max-height: 60vh;
+            background: #000;
+        }
+        #videocontainer iframe {
+            display: block;
+            width: 640px;
+            max-width: 100%;
+            aspect-ratio: 16 / 9;
+            height: auto;
         }
         </style>
 
@@ -474,27 +503,40 @@ if ($sectionid) {
 
             updateOverlayPositionFromInputs();
 
+            const rvIcons = <?php echo json_encode(array_map(function($i) { return $i['symbol']; }, local_railvieweradmin_overlay_icons()), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_FORCE_OBJECT); ?>;
             function updateOverlayText() {
                 const nameInput = document.getElementById('id_name');
                 const overlay = document.getElementById('overlaybox');
                 if (nameInput && overlay) {
                     const text = nameInput.value.trim();
-                    overlay.textContent = text !== '' ? text : 'noch kein Text eingegeben';
+                    const iconSelect = document.getElementById('id_icon');
+                    const symbol = iconSelect && iconSelect.value ? (rvIcons[iconSelect.value] || '') : '';
+                    overlay.textContent = (symbol !== '' ? symbol + ' ' : '') + (text !== '' ? text : (symbol !== '' ? '' : 'noch kein Text eingegeben'));
                 }
             }
             document.getElementById('id_name')?.addEventListener('input', updateOverlayText);
+            document.getElementById('id_icon')?.addEventListener('change', updateOverlayText);
             window.addEventListener('load', updateOverlayText);
 
             // Player-spezifische Zeit-Integration: Vimeo und ignite.video (player.js) haben
             // eine sehr ähnliche, aber nicht identische API (siehe setupVimeoPlayer/
             // setupIgnitePlayer in mod_railviewer/play.php für Details zu den Unterschieden).
+            // Beim Bearbeiten eines vorhandenen Overlays springt das Video zu dessen Startzeit. Bis der
+            // Sprung erfolgt ist, überschreibt das timeupdate-Ereignis das Startzeit-Feld nicht (sonst
+            // würde dort die Videoposition 0 landen).
+            const initialStart = <?php echo $id ? max(0, (float) $overlay->starttime) : -1; ?>;
+            let pendingSeek = initialStart >= 0;
             <?php if ($video_source === 'vimeo'): ?>
             const iframe = document.querySelector('#embedplayer');
             const player = new Vimeo.Player(iframe);
+            if (pendingSeek) {
+                player.ready().then(() => player.setCurrentTime(initialStart))
+                    .catch(() => {}).then(() => { pendingSeek = false; });
+            }
 
             player.on('timeupdate', function(data) {
                 const currentTime = data.seconds;
-                if (starttimeInput && document.activeElement !== starttimeInput) {
+                if (starttimeInput && !pendingSeek && document.activeElement !== starttimeInput) {
                     starttimeInput.value = Math.floor(currentTime);
                 }
                 manageOverlays(currentTime);
@@ -514,9 +556,13 @@ if ($sectionid) {
             const player = new playerjs.Player(iframe);
 
             player.on('ready', () => {
+                if (pendingSeek) {
+                    player.setCurrentTime(initialStart);
+                    setTimeout(() => { pendingSeek = false; }, 1000);
+                }
                 player.on('timeupdate', function(data) {
                     const currentTime = data.seconds;
-                    if (starttimeInput && document.activeElement !== starttimeInput) {
+                    if (starttimeInput && !pendingSeek && document.activeElement !== starttimeInput) {
                         starttimeInput.value = Math.floor(currentTime);
                     }
                     manageOverlays(currentTime);
@@ -534,10 +580,17 @@ if ($sectionid) {
 
             <?php else: ?>
             const video = document.getElementById('videoplayer');
+            if (pendingSeek) {
+                const seekInitial = () => {
+                    video.addEventListener('seeked', () => { pendingSeek = false; }, {once: true});
+                    video.currentTime = Math.min(initialStart, video.duration || initialStart);
+                };
+                if (video.readyState >= 1) { seekInitial(); } else { video.addEventListener('loadedmetadata', seekInitial, {once: true}); }
+            }
 
             video.addEventListener('timeupdate', function() {
                 const currentTime = video.currentTime;
-                if (starttimeInput && document.activeElement !== starttimeInput) {
+                if (starttimeInput && !pendingSeek && document.activeElement !== starttimeInput) {
                     starttimeInput.value = Math.floor(currentTime);
                 }
                 manageOverlays(currentTime);
@@ -559,7 +612,6 @@ if ($sectionid) {
 
 echo '</div>';
 echo '</div>';
-echo "</td></tr></table>";
 
 // Overlay-Tabelle anzeigen
 if ($sectionid) {
@@ -608,6 +660,7 @@ function manageOverlays(currentTime) {
     
     // 1. Prüfen welche Overlays angezeigt werden sollen
     const overlaysToShow = allOverlays.filter(overlay => {
+        if (!String(overlay.name || '').trim() && !overlay.iconsymbol) { return false; } // reines Stopp-Overlay: keine Box
         const startTime = parseFloat(overlay.starttime);
         const endTime = parseFloat(overlay.endtime);
         const shouldShow = currentTime >= startTime && currentTime <= endTime;
@@ -682,7 +735,7 @@ function createAndShowOverlay(overlay) {
         max-width: 80%;
     `;
     
-    overlayElement.textContent = overlay.name || 'Overlay';
+    overlayElement.textContent = (overlay.iconsymbol ? overlay.iconsymbol + ' ' : '') + (overlay.name || (overlay.iconsymbol ? '' : 'Overlay'));
 
     videoContainer.appendChild(overlayElement);
 }
@@ -830,7 +883,8 @@ function renderOverlayTable(overlays) {
             const fontsize = overlay.fontsize || 12;
             const width = Number.isFinite(Number(overlay.fixedboxwidth)) ? overlay.fixedboxwidth + '%' : 'auto';
             const markerclass = 'marker-' + (overlay.markerposition || 'none');
-            const safeName = (overlay.name || 'Ohne Name')
+            const pauseMark = overlay.pause ? '⏸ ' : '';
+            const safeName = pauseMark + (overlay.iconsymbol ? overlay.iconsymbol + ' ' : '') + (overlay.name || (overlay.pause ? 'nur Video anhalten' : (overlay.iconsymbol ? '' : 'Ohne Name')))
                 .replace(/&/g, "&amp;")
                 .replace(/</g, "&lt;")
                 .replace(/>/g, "&gt;")
@@ -855,7 +909,6 @@ function renderOverlayTable(overlays) {
 
             html += `<tr class="overlay-row"
              data-id="${overlay.id}"
-             data-name="${overlay.name}"
              data-starttime="${overlay.starttime}"
              data-endtime="${overlay.endtime}"
              data-posx="${overlay.posx}"
@@ -1048,18 +1101,62 @@ echo $OUTPUT->footer();
 <style>
 
 .overlay-editor-container {
-    display: flex;
-    flex-wrap: wrap; /* wichtig: kein Umbruch */
-    gap: 20px;
-    align-items: flex-start;
+    display: grid;
+    grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+    gap: 2rem;
+    align-items: start;
 }
-
+@media (max-width: 991px) {
+    .overlay-editor-container { grid-template-columns: minmax(0, 1fr); }
+}
 .overlay-form,
 .overlaybox {
-    flex: 0 0 50%;   /* feste Breite */
-    min-width: 300px;
+    min-width: 0;
     box-sizing: border-box;
 }
+.overlay-form {
+    background: #fff;
+    border: 1px solid rgba(0, 0, 0, .125);
+    border-radius: .5rem;
+    padding: 1rem 1.25rem;
+}
+/* Kompakt: Beschriftung klein über dem Feld, zusammengehörige Felder nebeneinander (2-Spalten-Raster). */
+.overlay-form { padding: .75rem 1rem; }
+.overlay-form form.mform,
+.overlay-form #advancedoptions[style*="block"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .35rem .9rem;
+}
+.overlay-form #advancedoptions { margin-top: .35rem !important; }
+.overlay-form .form-group.row {
+    display: block;
+    margin: 0;
+    grid-column: span 2;
+}
+.overlay-form #fitem_id_starttime, .overlay-form #fitem_id_endtime,
+.overlay-form #fitem_id_posx, .overlay-form #fitem_id_posy,
+.overlay-form #advancedoptions .form-group.row { grid-column: span 1; }
+.overlay-form .form-group.row > [class*="col-"] {
+    max-width: 100%;
+    width: 100%;
+    padding: 0;
+    text-align: left;
+}
+.overlay-form .col-form-label,
+.overlay-form label { font-weight: 600; font-size: .8rem; padding: 0 0 .1rem; margin: 0; line-height: 1.2; }
+.overlay-form .form-control, .overlay-form input, .overlay-form select, .overlay-form textarea {
+    max-width: 100%; padding-top: .2rem; padding-bottom: .2rem; font-size: .9rem;
+}
+.overlay-form textarea { min-height: 0; height: 3.2rem; width: 100%; }
+.overlay-form input[type="text"], .overlay-form input[type="number"], .overlay-form select { width: 100%; }
+.overlay-form #fitem_id_toggleadvanced, .overlay-form #fgroup_id_buttonar { grid-column: span 2; }
+.overlay-form #fgroup_id_buttonar > [class*="col-"] { display: flex; gap: .5rem; }
+.overlay-form .fdescription.required { grid-column: span 2; margin: 0; font-size: .75rem; }
+.overlay-form .form-group.row .felement { padding: 0; }
+.overlay-form .form-group.row .col-md-3:empty { display: none; }
+.overlaybox { padding-top: 2.5rem; }
+.overlaybox h3 { margin-top: 0; }
 #videocontainer {
     position: relative;
     display: inline-block;

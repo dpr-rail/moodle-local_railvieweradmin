@@ -65,6 +65,22 @@ $functions = [
         'type' => 'read',
         'capabilities' => 'local/railvieweradmin:assignroutes',
     ],
+    'local_railvieweradmin_report_rides' => [
+        'classname' => 'local_railvieweradmin_external',
+        'methodname' => 'report_rides',
+        'classpath' => 'local/railvieweradmin/externallib.php',
+        'description' => 'Reports rides of users (idempotent via externalref); they only renew already acquired route knowledge.',
+        'type' => 'write',
+        'capabilities' => 'local/railvieweradmin:reportrides',
+    ],
+    'local_railvieweradmin_get_user_knowledge' => [
+        'classname' => 'local_railvieweradmin_external',
+        'methodname' => 'get_user_knowledge',
+        'classpath' => 'local/railvieweradmin/externallib.php',
+        'description' => 'Returns per route when it was learned, last ridden and when the knowledge expires.',
+        'type' => 'read',
+        'capabilities' => 'local/railvieweradmin:viewprogress',
+    ],
 ];
 
 $services = [
@@ -75,6 +91,8 @@ $services = [
             'local_railvieweradmin_get_user_progress',
             'local_railvieweradmin_get_methods',
             'local_railvieweradmin_get_experience_types',
+            'local_railvieweradmin_report_rides',
+            'local_railvieweradmin_get_user_knowledge',
         ],
         'restrictedusers' => 1,
         'enabled' => 1,

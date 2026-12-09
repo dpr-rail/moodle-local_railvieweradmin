@@ -23,10 +23,11 @@
  */
 
 require_once(__DIR__ . '/../../config.php');
+require_once(__DIR__ . '/lib.php');
 require_login();
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editebula'], $context);
 
 $PAGE->set_context($context);
 
@@ -57,8 +58,8 @@ if (empty($DB->get_record('railviewer_ebula_section', ['sectionid' => $sectionid
 } else {
     $record = $DB->get_record('railviewer_ebula_section', ['sectionid' => $sectionid]);
     echo "<style>
-        table {border-collapse: collapse; width: 100%;}
-        td, th {border-left: 1px solid #ccc; border-right: 1px solid black; padding: 4px; text-align: left;}
+        #ebula-assigned table {border-collapse: collapse; width: 100%;}
+        #ebula-assigned td, #ebula-assigned th {border-left: 1px solid #ccc; border-right: 1px solid black; padding: 4px; text-align: left;}
         .simplified {border: 1px solid black; border-collapse: collapse; width: 100%; margin-bottom: 0.5em;}
         .simplified td, .simplified th {border-left: 1px solid black; border-right: 1px solid black; padding: 2px;}
         .simplified td:first-child, .simplified th:first-child {border-left: none;}
@@ -73,16 +74,16 @@ if (empty($DB->get_record('railviewer_ebula_section', ['sectionid' => $sectionid
         echo html_writer::tag('button', '🗑️ ' . get_string('delete_assigned_timetable', 'local_railvieweradmin'), [
             'type' => 'button',
             'class' => 'btn btn-danger',
-            'onclick' => "if (confirm('{$confirmdelete}')) { window.location.href = '{$deleteurl}'; }"
+            'onclick' => 'if (confirm(' . json_encode($confirmdelete) . ')) { window.location.href = ' . json_encode($deleteurl->out(false)) . '; }'
         ]);
     }
     
-    echo "<table class='simplified'>";
+    echo "<div id='ebula-assigned'><table class='simplified'>";
     echo "<tr><th>" . get_string('km', 'local_railvieweradmin') . "</th><th>" . get_string('speed', 'local_railvieweradmin') . "</th><th>" . get_string('station', 'local_railvieweradmin') . "</th></tr>";
     // Defense in depth: das HTML wurde bereits beim Speichern (ebula_section_save.php) bereinigt,
     // wird hier aber zusätzlich nochmal gefiltert ausgegeben statt roh per echo.
-    echo format_text($record->html, FORMAT_HTML, ['noclean' => false, 'context' => $context]);
-    echo "</table>";
+    echo local_railvieweradmin_clean_table_rows((string)$record->html);
+    echo "</table></div>";
 }
 
 echo html_writer::tag('hr', '');

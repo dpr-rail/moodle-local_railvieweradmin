@@ -23,10 +23,11 @@
  */
 
 require_once(__DIR__.'/../../config.php');
+require_once(__DIR__ . '/lib.php');
 require_login();
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editebula'], $context);
 
 $id = required_param('id', PARAM_INT);
 
@@ -44,7 +45,9 @@ if (optional_param('submit', '', PARAM_TEXT)) {
     // Zuweisen eines Ausschnitts in ebula_section_edit.php) - hier soll auch eine noch
     // unvollständige Korrektur zwischengespeichert werden können.
     libxml_use_internal_errors(true);
-    $test = simplexml_load_string($newxml);
+    // Sicherheit: keine DOCTYPE-/ENTITY-Deklarationen (XXE, "Billion Laughs"); EBuLa-XML braucht sie nicht.
+    $hasdtd = (bool) preg_match('/<!\s*(DOCTYPE|ENTITY)/i', $newxml);
+    $test = $hasdtd ? false : simplexml_load_string($newxml, 'SimpleXMLElement', LIBXML_NONET);
     if ($test === false) {
         $errors[] = get_string('xml_simplexml_load_error', 'local_railvieweradmin');
         foreach (libxml_get_errors() as $xmlerror) {
@@ -52,6 +55,9 @@ if (optional_param('submit', '', PARAM_TEXT)) {
         }
         libxml_clear_errors();
     } else {
+        \local_railvieweradmin\audit::log('update', 'ebula', (int) $id, local_railvieweradmin_ebula_label((int) $id),
+            ['xml' => ['(' . \core_text::strlen((string) $DB->get_field('railviewer_ebulas', 'xml', ['id' => $id])) . ' Zeichen)',
+                '(' . \core_text::strlen($newxml) . ' Zeichen)']]);
         $DB->set_field('railviewer_ebulas', 'xml', $newxml, ['id' => $id]);
         redirect(new moodle_url('/local/railvieweradmin/ebulas.php'),
             get_string('ebula_updated', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);

@@ -38,10 +38,10 @@ require_capability('local/railvieweradmin:editsections', $context);
 $self = new moodle_url('/local/railvieweradmin/import_sections.php');
 
 if (optional_param('sample', 0, PARAM_INT)) {
-    $csv = "name;description;routename;video_source;video_ref\n"
-        . "Wesel - Emmerich;Rheinquerung;Wesel - Koblenz;vimeo;123456789\n"
-        . "Emmerich - Kleve;;Wesel - Koblenz;s3;railviewer/emmerich_kleve.mp4\n"
-        . "Kleve - Goch;;;;\n";
+    $csv = "name;description;routename;video_source;video_ref;duration_sec\n"
+        . "Wesel - Emmerich;Rheinquerung;Wesel - Koblenz;vimeo;123456789;\n"
+        . "Emmerich - Kleve;;Wesel - Koblenz;s3;railviewer/emmerich_kleve.mp4;12:34\n"
+        . "Kleve - Goch;;;;;\n";
     send_file($csv, 'abschnitte_beispiel.csv', 0, 0, true, true, 'text/csv');
     exit;
 }
@@ -72,7 +72,7 @@ function local_railvieweradmin_import_parse(csv_import_reader $reader): array {
     $line = 1;
     while ($record = $reader->next()) {
         $line++;
-        $data = ['name' => '', 'description' => '', 'routename' => '', 'video_source' => '', 'video_ref' => ''];
+        $data = ['name' => '', 'description' => '', 'routename' => '', 'video_source' => '', 'video_ref' => '', 'duration_sec' => ''];
         foreach ($columns as $i => $col) {
             if (array_key_exists($col, $data)) {
                 $data[$col] = trim((string) ($record[$i] ?? ''));
@@ -127,6 +127,20 @@ function local_railvieweradmin_import_parse(csv_import_reader $reader): array {
                 }
             }
         }
+        // Dauer (Sekunden oder m:ss/h:mm:ss); bei S3 Pflicht, weil sie nicht automatisch ermittelt werden kann.
+        $durationseconds = 0;
+        if ($data['duration_sec'] !== '') {
+            $parsed = local_railvieweradmin_parse_duration($data['duration_sec']);
+            if ($parsed === null || $parsed > 86400) {
+                $errors[] = get_string('import_err_duration_invalid', 'local_railvieweradmin');
+            } else {
+                $durationseconds = $parsed;
+            }
+        }
+        if ($source === 's3' && $ref !== '' && $durationseconds <= 0 && $data['duration_sec'] === '') {
+            $errors[] = get_string('import_err_duration', 'local_railvieweradmin');
+        }
+        $data['duration_seconds'] = $durationseconds;
         $data['video_source'] = $source;
         $rows[] = ['line' => $line, 'data' => $data, 'errors' => $errors, 'warnings' => $warnings, 'existingid' => is_int($existingid) ? $existingid : null,
             'dupfile' => is_string($seen[core_text::strtolower($data['name'])] ?? null)];
@@ -167,7 +181,7 @@ if ($iid && optional_param('confirm', 0, PARAM_INT)) {
             $reused++;
         } else {
             $rec = (object) ['name' => $d['name'], 'description' => $d['description'] !== '' ? $d['description'] : null,
-                'duration' => 0, 'video_source' => 'upload', 'timecreated' => time(), 'timemodified' => time()];
+                'duration' => (int) ($d['duration_seconds'] ?? 0), 'video_source' => 'upload', 'timecreated' => time(), 'timemodified' => time()];
             if ($d['video_source'] !== '' && $d['video_ref'] !== '') {
                 $rec->video_source = $d['video_source'];
                 if ($d['video_source'] === 'vimeo') {
@@ -205,6 +219,8 @@ if ($iid && optional_param('confirm', 0, PARAM_INT)) {
         }
     }
     $transaction->allow_commit();
+    \local_railvieweradmin\audit::log('import', 'import', null, 'Abschnitte (CSV)',
+        ['angelegt' => $created, 'wiederverwendet' => $reused, 'übersprungen' => $skipped, 'Strecken angelegt' => $routescreated]);
     redirect(new moodle_url('/local/railvieweradmin/index_sections.php'),
         get_string('import_done', 'local_railvieweradmin', (object) compact('created', 'reused', 'skipped', 'routescreated')),
         null, \core\output\notification::NOTIFY_SUCCESS);

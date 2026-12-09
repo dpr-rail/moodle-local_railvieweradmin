@@ -23,9 +23,10 @@
  */
 
 require_once(__DIR__.'/../../config.php');
+require_once(__DIR__ . '/lib.php');
 require_login();
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editebula'], $context);
 
 header('Content-Type: application/json');
 
@@ -57,7 +58,10 @@ $record->is_static = (int)$data->is_static;
 global $DB;
 
 try {
-    $DB->insert_record('railviewer_ebula_section_map', $record);
+    $mapid = $DB->insert_record('railviewer_ebula_section_map', $record);
+    \local_railvieweradmin\audit::log('create', 'ebula_map', (int) $mapid,
+        (string) $DB->get_field('railviewer_sections', 'name', ['id' => $record->sectionid ?? 0]),
+        ['videotime' => (string) $record->videotime, 'line_top' => (string) $record->line_top, 'is_static' => (int) $record->is_static]);
     echo json_encode(['success' => true, 'record' => $record]);
 } catch (Exception $e) {
     // Interne Fehlerdetails nur ins Moodle-Debug-Log, nicht an den Client.

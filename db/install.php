@@ -25,9 +25,10 @@
 defined('MOODLE_INTERNAL') || die();
 
 /**
- * Nach der Erstinstallation: Standard-Lernmethoden und -Berufserfahrungstyp anlegen.
+ * Nach der Erstinstallation: Standard-Lernmethoden und -Berufserfahrungstyp sowie die vordefinierten Rollen anlegen.
  */
 function xmldb_local_railvieweradmin_install() {
     \local_railvieweradmin\learning::seed_defaults();
+    \local_railvieweradmin\roles::ensure();
     return true;
 }

@@ -33,6 +33,7 @@ $deleteid = optional_param('delete', 0, PARAM_INT);
 if ($deleteid) {
     require_sesskey();
     $transaction = $DB->start_delegated_transaction();
+    \local_railvieweradmin\audit::log_delete('railviewer_einsatzstellen', (int) $deleteid, 'einsatzstelle');
     $DB->delete_records('railviewer_einsatz_routes', ['einsatzstelleid' => $deleteid]);
     $DB->delete_records('railviewer_einsatzstellen', ['id' => $deleteid]);
     $transaction->allow_commit();

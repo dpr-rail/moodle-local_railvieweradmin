@@ -82,11 +82,24 @@ class route_form extends \moodleform {
         $mform->setType('direction', PARAM_ALPHA);
         $mform->hideIf('direction', 'pairedrouteid', 'eq', 0);
 
+        // Gültigkeit der Streckenkenntnis (leer = Standard aus den Plugin-Einstellungen).
+        $mform->addElement('text', 'valid_initial_months', get_string('valid_initial_months', 'local_railvieweradmin'), ['size' => 4]);
+        $mform->setType('valid_initial_months', PARAM_RAW_TRIMMED);
+        $mform->addHelpButton('valid_initial_months', 'valid_initial_months', 'local_railvieweradmin');
+        $mform->addElement('text', 'valid_renewal_months', get_string('valid_renewal_months', 'local_railvieweradmin'), ['size' => 4]);
+        $mform->setType('valid_renewal_months', PARAM_RAW_TRIMMED);
+        $mform->addHelpButton('valid_renewal_months', 'valid_renewal_months', 'local_railvieweradmin');
+
         $this->add_action_buttons();
     }
 
     public function validation($data, $files) {
         $errors = parent::validation($data, $files);
+        foreach (['valid_initial_months', 'valid_renewal_months'] as $f) {
+            if (isset($data[$f]) && $data[$f] !== '' && (!ctype_digit((string) $data[$f]) || (int) $data[$f] > 600)) {
+                $errors[$f] = get_string('valid_months_invalid', 'local_railvieweradmin');
+            }
+        }
         if (empty($data['sections'])) {
             $errors['sections'] = get_string('select_at_least_one_section', 'local_railvieweradmin');
         }

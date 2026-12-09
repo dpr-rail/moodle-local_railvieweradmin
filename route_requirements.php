@@ -78,6 +78,9 @@ if (optional_param('copypartner', 0, PARAM_INT) && !empty($route->pairedrouteid)
         $r->routeid = $partnerid;
         $DB->insert_record('railviewer_route_substs', $r);
     }
+    \local_railvieweradmin\audit::log('update', 'route_requirements', $partnerid,
+        (string) $DB->get_field('railviewer_routes', 'name', ['id' => $partnerid]),
+        'Anforderungen und Ersetzungsregeln von Strecke #' . $routeid . ' übernommen');
     $transaction->allow_commit();
     redirect($self, get_string('copy_partner_done', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);
 }
@@ -109,6 +112,23 @@ if (optional_param('save', '', PARAM_ALPHA) !== '') {
             'userchoice' => empty($r['auto']) ? 1 : 0, 'sortorder' => count($clean)];
     }
     if (!$errors) {
+    // Audit: Zustand vor dem Speichern festhalten (Matrix, Ersetzungsregeln, Soll-Dauern).
+    $auditsnapshot = function() use ($DB, $routeid, $sections) {
+        $snap = [];
+        foreach ($DB->get_records('railviewer_route_reqs', ['routeid' => $routeid]) as $r) {
+            $snap["Anforderung Typ {$r->experiencetypeid} / Methode {$r->methodid}"] = (string) $r->required_count;
+        }
+        foreach ($DB->get_records('railviewer_route_substs', ['routeid' => $routeid], 'id') as $r) {
+            $snap["Ersetzung Methode {$r->methodid} durch {$r->bymethodid}"] = 'x' . $r->factor . ($r->userchoice ? ' (Nutzerwahl)' : ' (automatisch)');
+        }
+        foreach ($sections as $s) {
+            foreach ($DB->get_records('railviewer_section_durations', ['sectionid' => $s->id]) as $d) {
+                $snap["Soll-Dauer Abschnitt {$s->id} / Methode {$d->methodid}"] = (string) $d->minutes;
+            }
+        }
+        return $snap;
+    };
+    $auditbefore = $auditsnapshot();
     $transaction = $DB->start_delegated_transaction();
 
     // 1) Soll-Dauer je Abschnitt x Methode (0 = Video). Leer/0 = Rückfall auf die Videodauer.
@@ -147,6 +167,23 @@ if (optional_param('save', '', PARAM_ALPHA) !== '') {
     $DB->delete_records('railviewer_route_substs', ['routeid' => $routeid]);
     foreach ($clean as $c) {
         $DB->insert_record('railviewer_route_substs', $c);
+    }
+    $auditafter = $auditsnapshot();
+    $auditchanges = [];
+    foreach (array_unique(array_merge(array_keys($auditbefore), array_keys($auditafter))) as $key) {
+        $old = $auditbefore[$key] ?? null;
+        $new = $auditafter[$key] ?? null;
+        if ($old !== $new) {
+            $auditchanges[$key] = [$old, $new];
+        }
+    }
+    if ($auditchanges) {
+        if (count($auditchanges) > 40) {
+            $total = count($auditchanges);
+            $auditchanges = array_slice($auditchanges, 0, 40, true);
+            $auditchanges['…'] = ['', $total . ' Änderungen insgesamt, die ersten 40 angezeigt'];
+        }
+        \local_railvieweradmin\audit::log('update', 'route_requirements', (int) $routeid, (string) $route->name, $auditchanges);
     }
     $transaction->allow_commit();
     redirect($self, get_string('record_saved', 'local_railvieweradmin'), null, \core\output\notification::NOTIFY_SUCCESS);

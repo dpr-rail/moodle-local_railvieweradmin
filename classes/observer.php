@@ -94,4 +94,41 @@ class observer {
         $DB->delete_records('railviewer_user_einsatz', ['userid' => $userid]);
         $DB->delete_records('railviewer_compliance_mail', ['userid' => $userid]);
     }
+
+    // ---- Audit-Log: Railviewer-Rollen ---------------------------------------------------------
+
+    /** Kurzname der Rolle, falls es eine vordefinierte Railviewer-Rolle ist, sonst null. */
+    private static function railviewer_role(int $roleid): ?\stdClass {
+        global $DB;
+        $role = $DB->get_record('role', ['id' => $roleid], 'id, shortname, name');
+        return ($role && strpos($role->shortname, 'railviewer_') === 0) ? $role : null;
+    }
+
+    public static function role_assigned(\core\event\role_assigned $event) {
+        self::log_role_event($event, 'assign');
+    }
+
+    public static function role_unassigned(\core\event\role_unassigned $event) {
+        self::log_role_event($event, 'unassign');
+    }
+
+    private static function log_role_event(\core\event\base $event, string $action) {
+        global $DB;
+        $role = self::railviewer_role((int) $event->objectid);
+        if (!$role) {
+            return;
+        }
+        $user = $DB->get_record('user', ['id' => $event->relateduserid]);
+        $target = $user ? fullname($user) . ' (#' . $user->id . ')' : '#' . $event->relateduserid;
+        \local_railvieweradmin\audit::log($action, 'role', (int) $role->id, $role->shortname,
+            ['user' => $target, 'userid' => (int) $event->relateduserid], (int) $event->userid);
+    }
+
+    public static function role_capabilities_updated(\core\event\role_capabilities_updated $event) {
+        $role = self::railviewer_role((int) $event->objectid);
+        if ($role) {
+            \local_railvieweradmin\audit::log('update', 'role_capabilities', (int) $role->id, $role->shortname,
+                'Rechte der Rolle geändert', (int) $event->userid);
+        }
+    }
 }

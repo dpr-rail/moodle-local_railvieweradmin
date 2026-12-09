@@ -26,7 +26,7 @@ require_once(__DIR__.'/../../config.php');
 require_once(__DIR__.'/lib.php');
 require_login();
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editebula'], $context);
 
 $sectionid = optional_param('id', 1, PARAM_INT); 
 
@@ -72,6 +72,23 @@ $ignite_embed_url_template = get_config('local_railvieweradmin', 'ignite_embed_u
   }
   #video-wrapper {
     flex: 1;
+    min-width: 0;
+    max-width: 50%;
+  }
+  #video-wrapper iframe,
+  #video-wrapper video {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    max-height: 360px;
+    background: #000;
+  }
+  #video-wrapper iframe {
+    aspect-ratio: 16 / 9;
+    height: auto;
+  }
+  #video-wrapper video {
+    object-fit: contain;
   }
   #table-wrapper {
     flex: 1;
@@ -100,8 +117,8 @@ $ignite_embed_url_template = get_config('local_railvieweradmin', 'ignite_embed_u
   #points-list {
     margin-top: 20px;
   }
-  table {border-collapse: collapse; width: 100%;}
-  td, th {border-left: 1px solid #ccc; border-right: 1px solid black; padding: 4px; text-align: left;}
+  #container table, #section-map-table table {border-collapse: collapse; width: 100%;}
+  #container td, #container th, #section-map-table td, #section-map-table th {border-left: 1px solid #ccc; border-right: 1px solid black; padding: 4px; text-align: left;}
   .simplified {border: 1px solid black; border-collapse: collapse; width: 100%; margin-bottom: 0.5em;}
   .simplified td, .simplified th {border-left: 1px solid black; border-right: 1px solid black; padding: 2px;}
   .simplified td:first-child, .simplified th:first-child {border-left: none;}
@@ -178,7 +195,7 @@ $ignite_embed_url_template = get_config('local_railvieweradmin', 'ignite_embed_u
         </tr>
       </thead>
       <tbody>
-        <?= format_text($timetable->html, FORMAT_HTML, ['noclean' => false, 'context' => $context]); ?>
+        <?= local_railvieweradmin_clean_table_rows((string)$timetable->html); ?>
       </tbody>
     </table>
   </div>

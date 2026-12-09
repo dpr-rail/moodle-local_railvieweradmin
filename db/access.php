@@ -65,6 +65,50 @@ $capabilities = [
     ],
 
     // Einsatzstellen (Gruppen von Strecken) anlegen, bearbeiten und löschen.
+    // Audit-Log der Einstellungsänderungen. Bewusst ohne Archetyp: nur Website-Administratoren
+    // und die Rolle "Railviewer-Administrator" - nicht der Bearbeiter, nicht der Manager.
+    'local/railvieweradmin:viewaudit' => [
+        'riskbitmask' => RISK_PERSONAL,
+        'captype' => 'read',
+        'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => [],
+    ],
+
+    // Die vordefinierten Railviewer-Rollen Nutzern zuordnen (role_assignments.php). Bewusst ohne
+    // Archetyp: nur Website-Administratoren und die Rolle "Railviewer-Administrator". Wer es hat,
+    // kann sich selbst jede Railviewer-Rolle geben - es ist ein Administratorrecht.
+    'local/railvieweradmin:assignroles' => [
+        'riskbitmask' => RISK_PERSONAL | RISK_CONFIG,
+        'captype' => 'write',
+        'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => [],
+    ],
+
+    // Engere Spezialrechte neben dem breiten editsections: nur Overlays bzw. nur EBuLa-Fahrpläne
+    // pflegen. Standardmäßig ohne Archetyp (Website-Administratoren haben sie implizit).
+    'local/railvieweradmin:editoverlays' => [
+        'riskbitmask' => RISK_XSS,
+        'captype' => 'write',
+        'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => [],
+    ],
+
+    'local/railvieweradmin:editebula' => [
+        'riskbitmask' => RISK_XSS,
+        'captype' => 'write',
+        'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => [],
+    ],
+
+    // Mehrfachlöschen (z.B. EBuLa-Fahrpläne). Standardmäßig nur Website-Administratoren (implizit);
+    // für eine eigene Railviewer-Admin-Rolle kann es unter Rollen definieren vergeben werden.
+    'local/railvieweradmin:bulkdelete' => [
+        'riskbitmask' => RISK_DATALOSS,
+        'captype' => 'write',
+        'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => [],
+    ],
+
     'local/railvieweradmin:manageeinsatzstellen' => [
         'captype' => 'write',
         'contextlevel' => CONTEXT_SYSTEM,
@@ -81,6 +125,14 @@ $capabilities = [
         'archetypes' => [
             'manager' => CAP_ALLOW,
         ],
+    ],
+
+    // Befahrungen von Nutzern über die Schnittstelle melden (Webservice, z.B. aus Dienstplan-/Fahrtenerfassung).
+    'local/railvieweradmin:reportrides' => [
+        'riskbitmask' => RISK_PERSONAL,
+        'captype' => 'write',
+        'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => [],
     ],
 
     // Bearbeitungsstand von Nutzern einsehen (Webservice).

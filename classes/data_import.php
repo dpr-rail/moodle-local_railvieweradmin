@@ -70,7 +70,7 @@ class data_import {
             'abschnitte' => ['columns' => ['key' => 0, 'name' => 1, 'description' => 0, 'video_source' => 0, 'video_ref' => 0,
                 'duration_sec' => 0, 'location_type' => 0, 'ril100' => 0, 'node_name' => 0],
                 'sample' => [['A1', 'Wesel - Emmerich', 'Rheinquerung', 'vimeo', '123456789', '754', '', '', ''],
-                    ['A2', 'Emmerich - Kleve', '', 's3', 'railviewer/emmerich_kleve.mp4', '', '', '', '']]],
+                    ['A2', 'Emmerich - Kleve', '', 's3', 'railviewer/emmerich_kleve.mp4', '12:34', '', '', '']]],
             'strecken' => ['columns' => ['key' => 0, 'name' => 1, 'description' => 0, 'paired_route' => 0, 'direction' => 0],
                 'sample' => [['S1', 'Wesel - Kleve', '', 'S2', 'hin'], ['S2', 'Kleve - Wesel', '', 'S1', 'rueck']]],
             'strecken_abschnitte' => ['columns' => ['route' => 1, 'position' => 0, 'section' => 1],
@@ -248,6 +248,12 @@ class data_import {
             }
         } else {
             $transaction->allow_commit();
+            // Audit: je importierter Dateiart ein Eintrag mit den Ergebniszahlen.
+            foreach ($output as $type => $result) {
+                [$created, $skipped, $failed] = $result['counts'];
+                \local_railvieweradmin\audit::log('import', 'import', null, (string) $type,
+                    ['angelegt' => $created, 'übersprungen' => $skipped, 'fehlerhaft' => $failed]);
+            }
         }
         return $output;
     }
@@ -458,10 +464,20 @@ class data_import {
                     $res[] = self::skip($line, get_string('import_exists', 'local_railvieweradmin'));
                     continue;
                 }
+                // Dauer in Sekunden oder als m:ss / h:mm:ss; ungültige Angaben sind ein Fehler.
+                $durationraw = trim((string) ($d['duration_sec'] ?? ''));
+                $duration = $durationraw === '' ? 0 : local_railvieweradmin_parse_duration($durationraw);
+                if ($duration === null || $duration > 86400) {
+                    throw new import_exception(get_string('import_err_duration_invalid', 'local_railvieweradmin'));
+                }
                 $rec = (object) ['name' => $name, 'description' => ($d['description'] ?? '') !== '' ? $d['description'] : null,
-                    'duration' => max(0, (int) ($d['duration_sec'] ?? 0)), 'video_source' => 'upload',
+                    'duration' => $duration, 'video_source' => 'upload',
                     'importkey' => $key !== '' ? $key : null, 'timecreated' => time(), 'timemodified' => time()];
                 self::video_fields($rec, $d['video_source'] ?? '', $d['video_ref'] ?? '');
+                // S3-Videos: das Plugin kann die Dauer nicht selbst ermitteln, sie ist Pflicht (wie im Abschnittsformular).
+                if ($rec->video_source === 's3' && $rec->duration <= 0) {
+                    throw new import_exception(get_string('import_err_duration', 'local_railvieweradmin'));
+                }
                 if (\core_text::strtolower($d['location_type'] ?? '') === 'node') {
                     if (($d['ril100'] ?? '') === '') {
                         throw new import_exception(get_string('import_err_ril', 'local_railvieweradmin'));

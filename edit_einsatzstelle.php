@@ -61,7 +61,12 @@ if ($mform->is_cancelled()) {
     $transaction = $DB->start_delegated_transaction();
     $now = time();
 
+    $newroutes = array_values(is_array($data->routes) ? $data->routes : [$data->routes]);
     if ($data->id) {
+        $oldroutes = array_values($DB->get_fieldset_select('railviewer_einsatz_routes', 'routeid', 'einsatzstelleid = ? ORDER BY sortorder', [$data->id]));
+        \local_railvieweradmin\audit::log_update('railviewer_einsatzstellen', (object) ['id' => $data->id, 'name' => $data->name,
+            'description' => $data->description], 'einsatzstelle', 'name',
+            ($oldroutes == $newroutes) ? [] : ['routes' => [implode(',', $oldroutes), implode(',', $newroutes)]]);
         $DB->update_record('railviewer_einsatzstellen', (object) [
             'id' => $data->id,
             'name' => $data->name,
@@ -77,6 +82,7 @@ if ($mform->is_cancelled()) {
             'timecreated' => $now,
             'timemodified' => $now,
         ]);
+        \local_railvieweradmin\audit::log('create', 'einsatzstelle', (int) $einsatzstelleid, (string) $data->name, ['routes' => implode(',', $newroutes)]);
     }
 
     $routeids = is_array($data->routes) ? $data->routes : [$data->routes];

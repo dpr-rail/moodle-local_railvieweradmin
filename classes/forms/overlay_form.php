@@ -39,9 +39,16 @@ class overlay_form extends \moodleform {
         $mform->addElement('hidden', 'id');
         $mform->setType('id', PARAM_INT);
 
-        $mform->addElement('textarea', 'name', get_string('overlay_name', 'local_railvieweradmin'), ['rows' => 5, 'cols' => 50]);
+        $mform->addElement('textarea', 'name', get_string('overlay_name', 'local_railvieweradmin'), ['rows' => 2, 'cols' => 50]);
         $mform->setType('name', PARAM_TEXT);
-        $mform->addRule('name', get_string('required_field', 'local_railvieweradmin'), 'required', null, 'client');
+
+        // Symbol aus der Liste in den Plugin-Einstellungen (wird mit der Textbox angezeigt).
+        $iconoptions = ['' => get_string('overlay_icon_none', 'local_railvieweradmin')];
+        foreach (local_railvieweradmin_overlay_icons() as $icon) {
+            $iconoptions[$icon['key']] = $icon['symbol'] . '  ' . $icon['label'];
+        }
+        $mform->addElement('select', 'icon', get_string('overlay_icon', 'local_railvieweradmin'), $iconoptions);
+        $mform->setType('icon', PARAM_ALPHANUMEXT);
 
         // Auswahl Abschnitt (railviewer_sections)
         $sections = $DB->get_records_menu('railviewer_sections', [], 'name ASC', 'id, name');
@@ -61,6 +68,15 @@ class overlay_form extends \moodleform {
 
         $mform->addElement('text', 'posy', get_string('position_y', 'local_railvieweradmin'), ['size' => 10]);
         $mform->setType('posy', PARAM_INT);
+
+        // Optional: Video am Startzeitpunkt anhalten (legt einen Stopp an und hält ihn mit dem Overlay synchron).
+        $mform->addElement('advcheckbox', 'pausevideo', get_string('overlay_pause_video', 'local_railvieweradmin'),
+            get_string('overlay_pause_video_label', 'local_railvieweradmin'));
+        $mform->setType('pausevideo', PARAM_BOOL);
+        $mform->addElement('text', 'stopname', get_string('overlay_stop_name', 'local_railvieweradmin'), ['size' => 40, 'maxlength' => 255]);
+        $mform->setType('stopname', PARAM_TEXT);
+        $mform->addHelpButton('stopname', 'overlay_stop_name', 'local_railvieweradmin');
+        $mform->hideIf('stopname', 'pausevideo', 'notchecked');
 
         $mform->addElement('button', 'toggleadvanced', get_string('show_advanced_options', 'local_railvieweradmin'), ['id' => 'toggleadvanced']);
     
@@ -156,6 +172,11 @@ class overlay_form extends \moodleform {
 
     public function validation($data, $files) {
         $errors = parent::validation($data, $files);
+
+        // Der Text darf nur leer bleiben, wenn das Overlay ausschließlich das Video anhalten soll.
+        if (trim((string) ($data['name'] ?? '')) === '' && empty($data['pausevideo']) && empty($data['icon'])) {
+            $errors['name'] = get_string('overlay_name_or_pause', 'local_railvieweradmin');
+        }
 
         if ($data['starttime'] > $data['endtime']) {
             $errors['endtime'] = get_string('end_time_validation', 'local_railvieweradmin');

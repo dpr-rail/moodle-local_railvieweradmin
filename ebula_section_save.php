@@ -23,10 +23,11 @@
  */
 
 require_once(__DIR__.'/../../config.php');
+require_once(__DIR__ . '/lib.php');
 require_login();
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editebula'], $context);
 
 header('Content-Type: application/json');
 
@@ -53,12 +54,15 @@ $record->sectionid = (int)$data['sectionid'];
 // ebulas.php/index_ebulas.php anzuzeigen, welcher Abschnitt zu welchem hochgeladenen Fahrplan
 // gehört. Optional/nullable, damit ältere Aufrufe ohne dieses Feld nicht scheitern.
 $record->ebulaid = !empty($data['ebulaid']) ? (int)$data['ebulaid'] : null;
-$record->html = clean_param($data['html'], PARAM_CLEANHTML);
+$record->html = local_railvieweradmin_clean_table_rows((string)$data['html']);
 $record->json = json_encode($data['json']);
 $record->created_at = time();
 
 global $DB;
 $id = $DB->insert_record('railviewer_ebula_section', $record);
+\local_railvieweradmin\audit::log('create', 'ebula_section', (int) $record->sectionid,
+    (string) $DB->get_field('railviewer_sections', 'name', ['id' => $record->sectionid]),
+    ['ebulaid' => $record->ebulaid, 'ebula' => $record->ebulaid ? local_railvieweradmin_ebula_label((int) $record->ebulaid) : '']);
 
 echo json_encode(['id' => $id]);
 

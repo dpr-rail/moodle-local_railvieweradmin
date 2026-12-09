@@ -1,6 +1,6 @@
 # Datenschutz-Guide – local_railvieweradmin
 
-**Stand:** 2026-09-15 · **Plugin-Version:** siehe `version.php` (`202609130007`, Release v1.1.0)
+**Stand:** 2026-12-09 · **Plugin-Version:** siehe `version.php` (`202612090026`, Release v1.5.2) – die Abschnitte bis 7 beschreiben den Stand v1.1.0, neuere Verarbeitungen stehen im Abschnitt „Ergänzungen seit v1.1.0“ am Ende
 **Zielgruppe:** Moodle-/Totara-Administrator:innen, Datenschutzbeauftragte, Entwickler:innen
 
 > Dieses Dokument ersetzt keine Rechtsberatung. Es beschreibt technisch, welche
@@ -175,3 +175,55 @@ Der Import (`import_data.php`) kann Zuweisungen mit Benutzername/ID-Nummer anleg
 („Zuweisungen“, auch Liste der Nutzer ohne Zuweisung). Beides erfordert die Rechte `assignroutes` bzw. `editsections`/`manageeinsatzstellen`
 je Dateityp. Temporäre Importdateien liegen kurzzeitig im Moodle-Temp-Verzeichnis und werden nach dem Import oder Abbruch gelöscht.
 Siehe auch `docs/sicherheit.md`.
+
+
+## Ergänzungen seit v1.1.0 (Stand 2026-12-09)
+
+### Audit-Log (`railviewer_audit`, optional abschaltbar)
+Protokolliert, **wer wann was geändert hat** (Abschnitte, Strecken, Overlays, Zuweisungen, Stammdaten, EBuLa, Imports, Compliance-Vorgänge,
+Rollenzuordnung). Der Plugin-Administrator wählt in den Einstellungen („Audit-Log“), ob und welche Bereiche protokolliert werden.
+
+| Daten | Hinweise |
+|---|---|
+| Nutzer-ID des Handelnden, **IP-Adresse**, Zeitpunkt | Beschäftigtendaten der Administrierenden; Zweck: Nachvollziehbarkeit/Revision |
+| Objektname und Änderungsdetails (alt → neu) | bei Zuweisungen und Widerrufen enthält der Objektname **Name des betroffenen Nutzers und der Strecke**; bleibt auch nach Löschen des Nutzers lesbar |
+| Rollenänderungen | wer wem welche Railviewer-Rolle gab oder entzog |
+
+Passwörter, Schlüssel und Token werden nie im Klartext gespeichert oder angezeigt. Einsicht nur mit `viewaudit` (nur Railviewer-Administratoren), CSV-Export
+mit Absicherung gegen Formel-Einschleusung. **Aufbewahrung:** In den Einstellungen („Aufbewahrung des Audit-Logs (Monate)“, Standard 0 = nie löschen) lässt sich eine Frist festlegen (Empfehlung: z. B. 12–24
+Monate); der geplante Task „Audit-Log bereinigen“ löscht täglich gegen 3:15 Uhr ältere Einträge und vermerkt die Bereinigung (Anzahl, Stichtag) im Audit-Log. Die Frist muss der Betreiber
+bewusst setzen, die Voreinstellung löscht nichts. Die Einträge sind nicht Teil der Moodle-Privacy-API (siehe Abschnitt 6): Auskunft/Löschung auf Anfrage manuell.
+Rechtsgrundlage (Berechtigtes Interesse an Nachvollziehbarkeit, ggf. Betriebsvereinbarung/Mitbestimmung) klärt der Betreiber, da das Log auch das Handeln von Beschäftigten
+dokumentiert.
+
+### Änderungsbenachrichtigung
+Ein geplanter Task sendet Sammelmails über neue Audit-Einträge an die **zentral in den Einstellungen** eingetragenen Adressen. Die Mail enthält Zeitpunkt, handelnden
+Nutzer, Objekt und geänderte Felder – also personenbezogene Daten. Nur interne Adressen eintragen; Mail-Transportverschlüsselung sicherstellen. Standardmäßig aus.
+
+### Streckenkenntnis mit Gültigkeitsdauer (optional, `validity_enabled`)
+Aus bereits vorhandenen Daten (Abschlusszeitpunkt der Strecke, bestätigte Fahrten, Videodurchläufe) werden pro Nutzer und Strecke Erwerbsdatum,
+letztes Befahren/Lernen und **Ablaufdatum** berechnet und dem Nutzer sowie Berechtigten (`viewprogress`) angezeigt. Es entstehen keine zusätzlichen Personendaten, aber
+eine **neue Auswertung** (Fristüberwachung). Prüfen, ob sie mitbestimmungspflichtig ist (Leistungs-/Verhaltenskontrolle) und in der Betriebsvereinbarung abgedeckt ist.
+Die Regeln (Monate je Strecke bzw. Standard) werden in den Einstellungen und je Strecke gepflegt.
+
+### Befahrungsmeldung durch externe Systeme (Web-Service)
+Externe Systeme (Dienstplan, Fahrtenerfassung) können Befahrungen eines Nutzers melden (`local_railvieweradmin_report_rides`). Gespeichert werden in `railviewer_rides`:
+Nutzer, Strecke, Methode, Datum, Zugnummer, Quelle (`source = api`), die Referenz des Fremdsystems (`externalref`) und der Name des Meldenden (`reporter`).
+Gemeldete Fahrten gelten als bestätigt (ohne Ausbilder) und **verlängern nur** die Streckenkenntnis. Der Betreiber ist für die Rechtsgrundlage der Datenübernahme aus dem
+Fremdsystem und für einen Auftragsverarbeitungs-/Joint-Controller-Vertrag mit dessen Betreiber verantwortlich. Zugriff über Token mit IP-Beschränkung; Rolle „Railviewer-Schnittstelle“.
+Jede Meldung steht im Audit-Log.
+
+### Rollen und Berechtigungen
+Seit v1.5 gibt es vordefinierte Rollen (Administrator, Redakteur, Overlay-/Fahrplanpfleger, Zuweiser, Auswerter, Schnittstelle) und feinere Rechte (siehe `sicherheit.md`).
+Für Datenschutz wichtig: `viewprogress` und `assignroutes` geben Einblick in individuelle Fortschritte/Fahrten; `viewaudit` in das Audit-Log; `assignroles` erlaubt, diese
+Rechte zu vergeben. Rollen sparsam vergeben und regelmäßig prüfen (die Seite „Rollenzuordnung“ listet alle Inhaber).
+
+### Overlays und Stopps
+Overlay-Texte, Symbole und Stopps sind Inhalts-, keine Personendaten. Ein Overlay kann das Video anhalten (Stopp am Startzeitpunkt); Stopps werden nur noch im
+Overlay-Formular gepflegt. Overlay-Texte sind frei eingegeben und dürfen keine personenbezogenen Angaben enthalten.
+
+### Weiterhin offen
+Keine `core_privacy`-Provider (siehe Abschnitt 6) – auch nicht für `railviewer_audit`, `railviewer_rides` und `railviewer_declarations`. Auskunft (Art. 15) und Löschung (Art. 17) bleiben manuell.
+Bei Löschung eines Nutzers entfernt der Observer seine Zuweisungen, Fahrten und Fortschritte; **Audit-Einträge bleiben** (Pseudonymisierung bzw. gezielte Löschung durch den Betreiber
+nötig). Der Betreiber sollte die Handlungsempfehlungen aus Abschnitt 7 um diese Punkte ergänzen: Aufbewahrungsfrist des Audit-Logs (Einstellung setzen!), Mitbestimmung bei Fristüberwachung und Audit-Log,
+Vertrag mit den Betreibern angebundener Fremdsysteme.

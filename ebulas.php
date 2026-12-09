@@ -27,7 +27,7 @@ require_once(__DIR__ . '/lib.php');
 require_login();
 
 $context = context_system::instance();
-require_capability('local/railvieweradmin:editsections', $context);
+local_railvieweradmin_require_any(['local/railvieweradmin:editsections', 'local/railvieweradmin:editebula'], $context);
 
 $PAGE->set_context($context);
 $PAGE->set_url(new moodle_url('/local/railvieweradmin/ebulas.php'));
@@ -110,7 +110,9 @@ if (optional_param('submit', '', PARAM_TEXT)) {
         curl_close($curl);
 
         if ($httpcode === 200 && $zipdata) {
-            $tmpzip = tempnam(sys_get_temp_dir(), 'ebula_') . '.zip';
+            $tmpbase = tempnam(sys_get_temp_dir(), 'ebula_');
+            $tmpzip = $tmpbase . '.zip';
+            @unlink($tmpbase); // tempnam() legt die Datei ohne Endung bereits an
             file_put_contents($tmpzip, $zipdata);
             $zip = new ZipArchive();
             if ($zip->open($tmpzip) === true) {
@@ -129,7 +131,7 @@ if (optional_param('submit', '', PARAM_TEXT)) {
                         continue;
                     }
                     $content = $zip->getFromIndex($i);
-                    $xmlobj = simplexml_load_string($content);
+                    $xmlobj = simplexml_load_string($content, 'SimpleXMLElement', LIBXML_NONET);
 
                     $version = '0';
                     if ($xmlobj !== false) {
@@ -167,7 +169,9 @@ if (optional_param('submit', '', PARAM_TEXT)) {
                     $record = new stdClass();
                     $record->xml = $candidate['xml'];
                     $record->created_at = time();
-                    $DB->insert_record('railviewer_ebulas', $record);
+                    $newebulaid = $DB->insert_record('railviewer_ebulas', $record);
+                    \local_railvieweradmin\audit::log('fetch', 'ebula', (int) $newebulaid, local_railvieweradmin_ebula_label((int) $newebulaid),
+                        ['train-number' => (string) $trainnumber, 'date' => (string) $date]);
                 }
                 $zip->close();
                 unlink($tmpzip);
@@ -175,6 +179,7 @@ if (optional_param('submit', '', PARAM_TEXT)) {
                 redirect($PAGE->url, get_string('ebula_data_imported_successfully', 'local_railvieweradmin'),
                     null, \core\output\notification::NOTIFY_SUCCESS);
             } else {
+                @unlink($tmpzip);
                 $errors[] = get_string('zip_could_not_be_extracted', 'local_railvieweradmin');
             }
         } else {
@@ -249,12 +254,16 @@ echo html_writer::end_tag('form');
 echo html_writer::tag('hr', '');
 echo html_writer::tag('h3', get_string('saved_entries', 'local_railvieweradmin'));
 
-$ebulas = $DB->get_records('railviewer_ebulas', null, 'id DESC');
+// Nur Kopf des XML laden (Buchfahrplan-Attribute stehen ganz am Anfang) - das komplette XML
+// einer Zeile ist mehrere MB groß und wurde bisher für jede Zeile vollständig geparst.
+$ebulas = $DB->get_records_sql(
+    "SELECT id, created_at, " . $DB->sql_substr('xml', 1, 4000) . " AS xmlhead
+       FROM {railviewer_ebulas}
+   ORDER BY id DESC"
+);
 
-// Für jeden Roh-Fahrplan die Abschnitte einsammeln, die einen daraus stammenden Ausschnitt
-// zugewiesen bekommen haben (railviewer_ebula_section.ebulaid) - vorher war das nirgends
-// erkennbar. Zuweisungen von vor Einführung dieses Felds haben ebulaid = NULL und bleiben
-// entsprechend ohne erkennbare Zuordnung.
+// Welche Abschnitte nutzen einen aus einem Roh-Fahrplan stammenden Ausschnitt
+// (railviewer_ebula_section.ebulaid)? Ältere Zuweisungen haben ebulaid = NULL.
 $linkedsectionsbyebula = [];
 if (!empty($ebulas)) {
     $links = $DB->get_records_sql("
@@ -268,60 +277,83 @@ if (!empty($ebulas)) {
     }
 }
 
+/** Liest ein Attribut des Buchfahrplan-Elements aus dem XML-Kopf. */
+$bfpattr = function(string $head, string $name): string {
+    if (preg_match('/<(?:[A-Za-z0-9_]+:)?Buchfahrplan\s[^>]*?\b' . preg_quote($name, '/') . '="([^"]*)"/u', $head, $m)) {
+        return html_entity_decode($m[1], ENT_QUOTES | ENT_XML1, 'UTF-8');
+    }
+    return '';
+};
+
+$candelete = has_capability('local/railvieweradmin:deletesections', $context);
+$isadmin = has_capability('local/railvieweradmin:bulkdelete', $context);
+
 if (empty($ebulas)) {
     echo html_writer::div(get_string('no_ebula_data_saved_yet', 'local_railvieweradmin'), 'alert alert-info');
 } else {
-    $table = new html_table();
-    $table->head = [
-        get_string('train_number', 'local_railvieweradmin'),
-        get_string('selection_string', 'local_railvieweradmin'),
-        get_string('uploaded_at', 'local_railvieweradmin'),
-        get_string('linked_sections_col', 'local_railvieweradmin'),
-        get_string('actions', 'local_railvieweradmin')
-    ];
-    $table->data = [];
+    echo html_writer::start_div('d-flex align-items-center mb-2', ['style' => 'gap:.75rem;flex-wrap:wrap']);
+    echo html_writer::empty_tag('input', [
+        'type' => 'search', 'id' => 'ebula-filter', 'class' => 'form-control', 'style' => 'max-width:24rem',
+        'placeholder' => get_string('ebula_filter_placeholder', 'local_railvieweradmin'),
+        'aria-label' => get_string('ebula_filter_placeholder', 'local_railvieweradmin'), 'autocomplete' => 'off',
+    ]);
+    echo html_writer::span('', 'text-muted', ['id' => 'ebula-filter-count']);
+    if ($isadmin) {
+        echo html_writer::tag('button', get_string('ebula_bulk_delete', 'local_railvieweradmin'), [
+            'type' => 'submit', 'form' => 'ebula-bulk', 'id' => 'ebula-bulk-delete',
+            'class' => 'btn btn-sm btn-danger ml-auto', 'disabled' => 'disabled',
+        ]);
+    }
+    echo html_writer::end_div();
+
+    if ($isadmin) {
+        echo html_writer::start_tag('form', ['method' => 'post', 'id' => 'ebula-bulk',
+            'action' => (new moodle_url('/local/railvieweradmin/ebula_delete.php'))->out(false)]);
+        echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'sesskey', 'value' => sesskey()]);
+    }
+
+    echo html_writer::start_tag('table', ['class' => 'generaltable table-sm railviewer-compact', 'id' => 'ebula-list']);
+    echo html_writer::tag('thead', html_writer::tag('tr',
+        ($isadmin ? html_writer::tag('th', html_writer::empty_tag('input', [
+            'type' => 'checkbox', 'id' => 'ebula-select-all',
+            'title' => get_string('ebula_select_all_visible', 'local_railvieweradmin'),
+            'aria-label' => get_string('ebula_select_all_visible', 'local_railvieweradmin'),
+        ])) : '') .
+        html_writer::tag('th', get_string('train_number', 'local_railvieweradmin'), ['data-sort' => 'num']) .
+        html_writer::tag('th', get_string('ebula_from', 'local_railvieweradmin'), ['data-sort' => 'text']) .
+        html_writer::tag('th', get_string('ebula_to', 'local_railvieweradmin'), ['data-sort' => 'text']) .
+        html_writer::tag('th', get_string('selection_string', 'local_railvieweradmin'), ['data-sort' => 'text']) .
+        html_writer::tag('th', get_string('uploaded_at', 'local_railvieweradmin'), ['data-sort' => 'num']) .
+        html_writer::tag('th', get_string('linked_sections_col', 'local_railvieweradmin'), ['data-sort' => 'text']) .
+        html_writer::tag('th', get_string('actions', 'local_railvieweradmin'))
+    ));
+    echo html_writer::start_tag('tbody');
 
     foreach ($ebulas as $e) {
-        $zugnr = '–';
-        $auswahl = '–';
+        $zugnr = $bfpattr($e->xmlhead, 'zugNr');
+        $von = $bfpattr($e->xmlhead, 'AnfangBetriebsstelle');
+        $nach = $bfpattr($e->xmlhead, 'EndeBetriebsstelle');
+        $auswahl = $bfpattr($e->xmlhead, 'auswahlstring');
+        // "Von - Nach, Zeiträume": nur die Gültigkeitszeiträume nach dem ersten Komma anzeigen.
+        $gueltig = (strpos($auswahl, ',') !== false) ? trim(substr($auswahl, strpos($auswahl, ',') + 1)) : $auswahl;
 
-        // XML parsen
-        libxml_use_internal_errors(true);
-        $xml = simplexml_load_string($e->xml);
-        libxml_clear_errors();
+        $zeit = !empty($e->created_at) ? userdate($e->created_at, get_string('strftimedatetimeshort', 'langconfig')) : '–';
 
-        if ($xml !== false) {
-            $namespaces = $xml->getNamespaces(true);
-            if (isset($namespaces[''])) {
-                $xml->registerXPathNamespace('ns', $namespaces['']);
-                $buchfahrplan = $xml->xpath('//ns:Buchfahrplan');
-                if (!empty($buchfahrplan)) {
-                    $zugnr = (string) $buchfahrplan[0]['zugNr'];
-                    $auswahl = (string) $buchfahrplan[0]['auswahlstring'];
-                }
-            }
+        $showurl = new moodle_url('/local/railvieweradmin/ebula_show.php', ['id' => $e->id]);
+        $editurl = new moodle_url('/local/railvieweradmin/ebula_edit.php', ['id' => $e->id]);
+        $deleteurl = new moodle_url('/local/railvieweradmin/ebula_delete.php', ['id' => $e->id, 'sesskey' => sesskey()]);
+        $actions = html_writer::link($showurl, get_string('show', 'local_railvieweradmin'), ['class' => 'btn btn-sm btn-outline-primary']) . ' ' .
+            html_writer::link($editurl, get_string('edit', 'local_railvieweradmin'), ['class' => 'btn btn-sm btn-outline-secondary']);
+        if ($candelete) {
+            $actions .= ' ' . html_writer::link($deleteurl, get_string('delete', 'local_railvieweradmin'), [
+                'class' => 'btn btn-sm btn-outline-danger',
+                'onclick' => 'return confirm(' . json_encode(get_string('confirm_delete', 'local_railvieweradmin')) . ');',
+            ]);
         }
 
-        // created_at ist ein Unix-Timestamp (int) - siehe db/upgrade.php für den Fix einer
-        // zuvor produktiv abweichenden DATETIME-Spalte. Ohne userdate() zeigte diese Spalte
-        // bisher nur die rohe Zahl statt eines lesbaren Datums.
-        $zeitstempel = !empty($e->created_at) ? userdate($e->created_at) : '–';
-
-        // Aktionen-Buttons. "Bearbeiten"/"Löschen" verlinkten bisher auf ebula_edit.php/
-        // ebula_delete.php, die es als Dateien gar nicht gab (toter Link) - jetzt angelegt.
-        $deleteurl = new moodle_url('/local/railvieweradmin/ebula_delete.php', ['id' => $e->id, 'sesskey' => sesskey()]);
-        $actions = implode(' | ', array_filter([
-            html_writer::link(new moodle_url('/local/railvieweradmin/ebula_show.php', ['id' => $e->id]), get_string('show', 'local_railvieweradmin')),
-            html_writer::link(new moodle_url('/local/railvieweradmin/ebula_edit.php', ['id' => $e->id]), get_string('edit', 'local_railvieweradmin')),
-            local_railvieweradmin_delete_link($deleteurl, [
-                'onclick' => 'return confirm(' . json_encode(get_string('confirm_delete', 'local_railvieweradmin')) . ');',
-            ], ''),
-        ]));
-
-        // Welche Abschnitte nutzen einen aus DIESEM Roh-Fahrplan stammenden Ausschnitt?
         $linkedsections = $linkedsectionsbyebula[$e->id] ?? [];
         if (empty($linkedsections)) {
-            $linkedcell = html_writer::tag('span', get_string('no_section_linked', 'local_railvieweradmin'), ['class' => 'text-muted']);
+            $linkedcell = html_writer::tag('span', '–', ['class' => 'text-muted']);
         } else {
             $linkedcell = implode(', ', array_map(function($l) {
                 return html_writer::link(
@@ -331,10 +363,121 @@ if (empty($ebulas)) {
             }, $linkedsections));
         }
 
-        $table->data[] = [$zugnr, $auswahl, $zeitstempel, $linkedcell, $actions];
+        $checkbox = $isadmin ? html_writer::tag('td', html_writer::empty_tag('input', [
+            'type' => 'checkbox', 'name' => 'ids[]', 'value' => $e->id, 'class' => 'ebula-select',
+            'aria-label' => get_string('ebula_select_row', 'local_railvieweradmin', s($zugnr)),
+        ])) : '';
+        echo html_writer::tag('tr',
+            $checkbox .
+            html_writer::tag('td', s($zugnr), ['data-value' => (int) $zugnr]) .
+            html_writer::tag('td', s($von)) .
+            html_writer::tag('td', s($nach)) .
+            html_writer::tag('td', html_writer::span(s($gueltig), '', ['title' => s($auswahl)]) .
+                html_writer::div('', 'small text-success railviewer-stopmatch'), ['class' => 'railviewer-ellipsis']) .
+            html_writer::tag('td', $zeit, ['data-value' => (int) $e->created_at, 'class' => 'text-nowrap']) .
+            html_writer::tag('td', $linkedcell) .
+            html_writer::tag('td', $actions, ['class' => 'text-nowrap']),
+            ['data-id' => $e->id]
+        );
     }
+    echo html_writer::end_tag('tbody');
+    echo html_writer::end_tag('table');
+    if ($isadmin) {
+        echo html_writer::end_tag('form');
+    }
+    $confirmjs = json_encode(get_string('ebula_bulk_confirm', 'local_railvieweradmin'));
 
-    echo html_writer::table($table);
+    $nomatch = json_encode(get_string('ebula_filter_count', 'local_railvieweradmin'));
+    $searchurl = json_encode((new moodle_url('/local/railvieweradmin/ajax/search_ebula_stops.php'))->out(false));
+    $sesskeyjs = json_encode(sesskey());
+    $PAGE->requires->js_init_code("
+    (function() {
+        var table = document.getElementById('ebula-list');
+        var input = document.getElementById('ebula-filter');
+        var count = document.getElementById('ebula-filter-count');
+        var tpl = {$nomatch};
+        var rows = Array.prototype.slice.call(table.tBodies[0].rows);
+        var searchurl = {$searchurl};
+        var sesskey = {$sesskeyjs};
+        var remote = {terms: {}, stops: {}}, timer = null, seq = 0;
+        function termsOf() { return input.value.toLowerCase().split(/\\s+/).filter(Boolean); }
+        function update() {
+            var terms = termsOf(), shown = 0;
+            rows.forEach(function(r) {
+                var id = parseInt(r.getAttribute('data-id'), 10);
+                var text = r.textContent.toLowerCase();
+                var ok = terms.every(function(t) {
+                    return text.indexOf(t) !== -1 || (remote.terms[t] && remote.terms[t].indexOf(id) !== -1);
+                });
+                r.style.display = ok ? '' : 'none';
+                var box = r.querySelector('.railviewer-stopmatch');
+                var names = terms.length && remote.stops[id] ? remote.stops[id] : [];
+                box.textContent = (ok && names.length) ? names.join(', ') : '';
+                if (ok) { shown++; }
+            });
+            count.textContent = tpl.replace('{shown}', shown).replace('{total}', rows.length);
+        }
+        function ask() {
+            var terms = termsOf().filter(function(t) { return t.length >= 2; });
+            if (!terms.length) { remote = {terms: {}, stops: {}}; update(); return; }
+            var mine = ++seq;
+            fetch(searchurl + '?sesskey=' + encodeURIComponent(sesskey) + '&q=' + encodeURIComponent(terms.join(' ')), {credentials: 'same-origin'})
+                .then(function(r) { return r.json(); })
+                .then(function(data) { if (mine === seq) { remote = data; update(); } })
+                .catch(function() {});
+        }
+        // Mehrfachauswahl: Alle betrifft nur die aktuell sichtbaren (gefilterten) Zeilen.
+        var selectAll = document.getElementById('ebula-select-all');
+        var bulkBtn = document.getElementById('ebula-bulk-delete');
+        var confirmTpl = {$confirmjs};
+        function selected() {
+            return rows.filter(function(r) { var c = r.querySelector('.ebula-select'); return c && c.checked; });
+        }
+        function syncBulk() {
+            if (!bulkBtn) { return; }
+            var n = selected().length;
+            bulkBtn.disabled = n === 0;
+            bulkBtn.textContent = bulkBtn.getAttribute('data-label') + (n ? ' (' + n + ')' : '');
+        }
+        if (bulkBtn) {
+            bulkBtn.setAttribute('data-label', bulkBtn.textContent);
+            selectAll.addEventListener('change', function() {
+                rows.forEach(function(r) {
+                    var c = r.querySelector('.ebula-select');
+                    if (c) { c.checked = selectAll.checked && r.style.display !== 'none'; }
+                });
+                syncBulk();
+            });
+            table.addEventListener('change', function(e) { if (e.target.classList.contains('ebula-select')) { syncBulk(); } });
+            document.getElementById('ebula-bulk').addEventListener('submit', function(e) {
+                var n = selected().length;
+                if (!n || !confirm(confirmTpl.replace('{n}', n))) { e.preventDefault(); }
+            });
+        }
+        input.addEventListener('input', function() {
+            update();
+            clearTimeout(timer);
+            timer = setTimeout(ask, 300);
+        });
+        update();
+        // Sortieren per Klick auf die Spaltenköpfe.
+        Array.prototype.forEach.call(table.tHead.rows[0].cells, function(th, idx) {
+            if (!th.getAttribute('data-sort')) { return; }
+            th.style.cursor = 'pointer';
+            th.addEventListener('click', function() {
+                var num = th.getAttribute('data-sort') === 'num';
+                var dir = th.getAttribute('data-dir') === 'asc' ? -1 : 1;
+                th.setAttribute('data-dir', dir === 1 ? 'asc' : 'desc');
+                rows.sort(function(a, b) {
+                    var x = a.cells[idx].getAttribute('data-value') || a.cells[idx].textContent;
+                    var y = b.cells[idx].getAttribute('data-value') || b.cells[idx].textContent;
+                    if (num) { return (parseFloat(x) - parseFloat(y)) * dir; }
+                    return x.localeCompare(y, 'de') * dir;
+                });
+                rows.forEach(function(r) { table.tBodies[0].appendChild(r); });
+            });
+        });
+    })();");
 }
 
 echo $OUTPUT->footer();
